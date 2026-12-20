@@ -1,8 +1,15 @@
+# Servidor web local y API REST + SSE
 fastapi>=0.115.0
 uvicorn>=0.23.0
+
+# Descarga de canciones y playlists desde YouTube (requiere FFmpeg para convertir a MP3)
 yt-dlp>=2025.1.1
+
+# Lectura/escritura de etiquetas ID3v2.3 sin recodificar audio y procesamiento de portadas 600x600
 mutagen>=1.47.0
 pillow>=10.0.0
+
+# Consultas a APIs públicas (iTunes, Deezer, YouTube Music) y emparejamiento difuso
 requests>=2.31.0
 rapidfuzz>=3.9.0
 ytmusicapi>=1.8.0

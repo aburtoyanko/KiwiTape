@@ -31,8 +31,9 @@ from PIL import Image
 
 from core.jobs import JobState
 from core.metadata import nfc, sanitize_filename
+from core.paths import APP_DIR
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = APP_DIR
 CACHE_DIR = BASE_DIR / "cache" / "covers"
 LOGS_DIR = BASE_DIR / "cache" / "logs"
 

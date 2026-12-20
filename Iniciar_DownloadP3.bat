@@ -8,7 +8,10 @@ cd /d "%~dp0"
 title DownloadP3 - Servidor Local
 
 set "PY_CMD="
+set "NEED_PYTHON=0"
+set "NEED_FFMPEG=0"
 
+rem 1. Buscar entorno local .venv primero, luego Python del sistema
 if exist "%~dp0.venv\Scripts\python.exe" (
     set "PY_CMD=%~dp0.venv\Scripts\python.exe"
 )
@@ -33,34 +36,52 @@ if not defined PY_CMD (
     if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\py.exe" set "PY_CMD=%LOCALAPPDATA%\Microsoft\WindowsApps\py.exe"
 )
 
+rem 2. Verificar si Python existe y tiene todas las librerias necesarias
 if not defined PY_CMD (
-    echo [ERROR] No se encontro Python 3 en este computador.
-    echo Descargalo desde https://www.python.org/downloads/ marcando "Add Python to PATH".
+    set "NEED_PYTHON=1"
+) else (
+    "%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests" >nul 2>&1
+    if errorlevel 1 set "NEED_PYTHON=1"
+)
+
+rem 3. Verificar si FFmpeg esta disponible (bin\, PATH o rutas comunes)
+set "HAS_FFMPEG=0"
+if exist "%~dp0bin\ffmpeg.exe" set "HAS_FFMPEG=1"
+if "%HAS_FFMPEG%"=="0" (
+    where ffmpeg >nul 2>&1
+    if not errorlevel 1 set "HAS_FFMPEG=1"
+)
+if "%HAS_FFMPEG%"=="0" (
+    if exist "C:\ffmpeg\bin\ffmpeg.exe" set "HAS_FFMPEG=1"
+)
+if "%HAS_FFMPEG%"=="0" set "NEED_FFMPEG=1"
+
+rem 4. Si falta Python/librerias o FFmpeg, ejecutar bootstrap portable automatico
+if "%NEED_PYTHON%"=="1" goto :do_bootstrap
+if "%NEED_FFMPEG%"=="1" goto :do_bootstrap
+goto :launch
+
+:do_bootstrap
+set "BS_ARGS="
+if "%NEED_PYTHON%"=="1" set "BS_ARGS=%BS_ARGS% -NeedPython"
+if "%NEED_FFMPEG%"=="1" set "BS_ARGS=%BS_ARGS% -NeedFFmpeg"
+echo [DownloadP3] Configurando entorno portable automaticamente (solo la primera vez)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\bootstrap.ps1" %BS_ARGS%
+if errorlevel 1 (
+    echo.
+    echo [ERROR] No se pudo completar la configuracion automatica. Revisa tu conexion a internet.
     pause
     exit /b 1
 )
-
-rem Verificar si las dependencias ya estan disponibles; si faltan (PC nuevo), instalar en .venv local
-"%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests" >nul 2>&1
-if errorlevel 1 (
-    echo [DownloadP3] Primer inicio en este equipo: preparando entorno virtual .venv...
-    if not exist "%~dp0.venv\Scripts\python.exe" (
-        "%PY_CMD%" -m venv "%~dp0.venv"
-        if errorlevel 1 (
-            echo [ERROR] No se pudo crear el entorno virtual .venv.
-            pause
-            exit /b 1
-        )
-    )
+if exist "%~dp0.venv\Scripts\python.exe" (
     set "PY_CMD=%~dp0.venv\Scripts\python.exe"
-    echo [DownloadP3] Instalando dependencias desde requirements.txt...
-    "%PY_CMD%" -m pip install --upgrade pip >nul 2>&1
-    "%PY_CMD%" -m pip install -r "%~dp0requirements.txt"
-    if errorlevel 1 (
-        echo [ERROR] Fallo la instalacion de dependencias. Revisa tu conexion a internet.
-        pause
-        exit /b 1
-    )
+)
+
+:launch
+if not defined PY_CMD (
+    echo [ERROR] No se encontro el interprete de Python tras la configuracion.
+    pause
+    exit /b 1
 )
 
 "%PY_CMD%" "%~dp0main.py" --open-browser %*

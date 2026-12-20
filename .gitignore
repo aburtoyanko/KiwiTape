@@ -1,15 +1,19 @@
 # Caché local de portadas y logs generados en ejecución
 cache/
 
-# Entornos virtuales y bytecode de Python
+# Entornos virtuales, herramientas portables y bytecode de Python
 .venv/
 venv/
+.tools/
 __pycache__/
 *.py[cod]
 *$py.class
 
-# Binarios portables opcionales (ej. ffmpeg.exe)
+# Artefactos de compilación (PyInstaller) y binarios portables (FFmpeg)
+build/
+dist/
 bin/
+DownloadP3-Windows.zip
 
 # Evitar subir MP3 descargados accidentalmente (conservando el sonido de notificación)
 *.mp3

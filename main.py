@@ -24,10 +24,11 @@ from pydantic import BaseModel, Field
 from core.downloader import download_youtube_to_mp3, find_ffmpeg_dir
 from core.jobs import JobManager
 from core.metadata import manual_search, resolve_folder
+from core.paths import APP_DIR, RESOURCE_DIR, is_frozen
 from core.tagger import apply_and_verify, delete_tracks_files, get_cover_bytes
 
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
+BASE_DIR = APP_DIR
+STATIC_DIR = RESOURCE_DIR / "static"
 
 app = FastAPI(title="DownloadP3", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -105,22 +106,32 @@ def folder_info(path: str = Query(..., min_length=1)) -> Dict[str, Any]:
     }
 
 
+def _run_native_folder_dialog(initial_dir: str) -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    selected = filedialog.askdirectory(
+        title="Seleccionar carpeta de música",
+        initialdir=initial_dir,
+    )
+    root.destroy()
+    return selected or ""
+
+
 @app.post("/api/pick-folder")
 def pick_folder(req: PickFolderRequest) -> Dict[str, Any]:
-    """Abre el diálogo nativo de Windows en un subproceso limpio para evitar bloqueos de tkinter."""
+    """Abre el diálogo nativo de Windows en un subproceso limpio (compatible con .py y .exe)."""
     init = req.initial_dir.strip() if req.initial_dir else _default_music_dir()
     if not Path(init).exists():
         init = _default_music_dir()
 
-    code = (
-        "import sys, tkinter as tk; from tkinter import filedialog; "
-        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-        "p = filedialog.askdirectory(title='Seleccionar carpeta de música', initialdir=sys.argv[1]); "
-        "r.destroy(); print(p or '')"
-    )
+    cmd = [sys.executable, "--pick-folder", init] if is_frozen() else [sys.executable, str(Path(__file__).resolve()), "--pick-folder", init]
     try:
         out = subprocess.check_output(
-            [sys.executable, "-c", code, init],
+            cmd,
             text=True,
             encoding="utf-8",
             timeout=180,
@@ -284,8 +295,16 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open-browser", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--pick-folder", dest="pick_folder_dir", default=None)
     args = parser.parse_args()
-    should_open = args.open_browser and not args.no_browser
+
+    # Subproceso limpio para diálogo nativo de carpetas (funciona en .py y en .exe)
+    if args.pick_folder_dir is not None:
+        print(_run_native_folder_dialog(args.pick_folder_dir))
+        return
+
+    # En modo ejecutable (.exe), abrir el navegador por defecto salvo que se pase --no-browser
+    should_open = (args.open_browser or is_frozen()) and not args.no_browser
 
     # Si DownloadP3 ya está abierto en el puerto preferido, solo abrir la pestaña
     if _is_downloadp3_running(args.host, args.port):

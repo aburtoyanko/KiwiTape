@@ -12,8 +12,9 @@ from typing import Any, Dict, List, Optional
 import yt_dlp
 
 from core.jobs import JobState
+from core.paths import APP_DIR
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = APP_DIR
 
 
 def _norm_playlist_title(title: str) -> str:
