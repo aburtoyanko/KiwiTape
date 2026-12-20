@@ -4,6 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DownloadP3 — Descarga y Metadatos MP3</title>
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem("dp3-theme") === "light") {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -12,36 +21,44 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="9"></circle>
-            <circle cx="12" cy="12" r="2.5"></circle>
-            <path d="M12 3v3"></path>
-            <path d="M12 18v3"></path>
+            <circle cx="12" cy="12" r="5" opacity="0.35"></circle>
+            <circle class="brand-spindle" cx="12" cy="12" r="2" stroke="none"></circle>
           </svg>
         </div>
         <div>
           <h1>DownloadP3</h1>
-          <span class="brand-sub">ID3v2.3 · Portadas 600×600 · Listo para Auxio</span>
+          <span class="brand-sub">ID3v2.3 · 600×600 · Auxio</span>
         </div>
       </div>
 
       <nav class="stepper" aria-label="Pasos">
-        <button class="step-pill active" data-step="1" id="step-btn-1">
+        <button class="step-pill active" data-step="1" id="step-btn-1" type="button">
           <span class="step-num">1</span> Origen
         </button>
-        <span class="step-sep">›</span>
-        <button class="step-pill" data-step="2" id="step-btn-2" disabled>
+        <span class="step-sep" aria-hidden="true">/</span>
+        <button class="step-pill" data-step="2" id="step-btn-2" type="button" disabled>
           <span class="step-num">2</span> Revisión
         </button>
-        <span class="step-sep">›</span>
-        <button class="step-pill" data-step="3" id="step-btn-3" disabled>
+        <span class="step-sep" aria-hidden="true">/</span>
+        <button class="step-pill" data-step="3" id="step-btn-3" type="button" disabled>
           <span class="step-num">3</span> Resultado
         </button>
       </nav>
 
       <div class="topbar-actions">
         <span id="ffmpeg-badge" class="status-pill muted" title="Estado de FFmpeg">Comprobando...</span>
-        <button id="btn-shutdown" class="btn btn-ghost btn-sm" title="Detener servidor local">Cerrar servidor</button>
+        <button id="btn-theme-toggle" class="theme-toggle" type="button" title="Cambiar a modo claro (Catálogo Discográfico)" aria-label="Cambiar tema">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <button id="btn-shutdown" class="btn btn-ghost btn-sm" type="button" title="Detener servidor local">Cerrar servidor</button>
       </div>
     </header>
 
@@ -61,15 +78,18 @@
     <main class="main-content">
       <section id="view-step-1" class="view-section">
         <div class="hero-card">
-          <div class="tabs" role="tablist">
-            <button class="tab-btn active" data-tab="youtube" id="tab-youtube" role="tab">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              Descargar desde YouTube
-            </button>
-            <button class="tab-btn" data-tab="local" id="tab-local" role="tab">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              Carpeta local de MP3
-            </button>
+          <div class="tabs-bar">
+            <div class="tabs" role="tablist">
+              <button class="tab-btn active" data-tab="youtube" id="tab-youtube" role="tab" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                YouTube
+              </button>
+              <button class="tab-btn" data-tab="local" id="tab-local" role="tab" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                Carpeta local
+              </button>
+            </div>
+            <span class="tabs-caption">MP3 · Sin recodificar tags</span>
           </div>
 
           <!-- PESTAÑA YOUTUBE -->
@@ -179,7 +199,7 @@
             <div class="review-top-actions">
               <button class="btn btn-ghost" id="btn-back-step-1" type="button">← Cambiar origen</button>
               <button class="btn btn-danger hidden" id="btn-delete-duplicates" type="button" title="Mantiene la mejor copia de cada canción repetida y envía las copias extra a la Papelera">
-                Eliminar duplicados (<span id="dup-extra-count">0</span>)
+                Eliminar duplicados <span class="btn-count">(<span id="dup-extra-count">0</span>)</span>
               </button>
               <button class="btn btn-secondary" id="btn-bulk-youtube" type="button" title="Enviar todas las pistas actualmente visibles en el filtro al álbum YouTube">
                 Enviar visibles a álbum YouTube
@@ -195,7 +215,7 @@
               <button class="pill pill-info" data-filter="youtube">Álbum YouTube <span id="cnt-youtube">0</span></button>
               <button class="pill pill-danger" data-filter="collision">Colisiones <span id="cnt-collision">0</span></button>
             </div>
-            <input type="search" id="table-search" class="search-input" placeholder="Filtrar por título, artista o álbum..." />
+            <input type="search" id="table-search" class="search-input" placeholder="Filtrar título, artista o álbum... (/)" />
           </div>
         </div>
 
@@ -221,7 +241,7 @@
             Listo para escribir ID3v2.3 (UTF-16), portadas 600×600 JPEG y renombrar a <code>Título.mp3</code>.
           </div>
           <button id="btn-apply-all" class="btn btn-success btn-lg" type="button">
-            Aplicar y verificar (<span id="apply-count">0</span>)
+            Aplicar y verificar <span class="btn-count">(<span id="apply-count">0</span>)</span>
           </button>
         </div>
       </section>

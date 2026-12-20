@@ -545,7 +545,7 @@ function renderReviewView() {
           </td>
           <td>
             <div class="cell-stack">
-              <input class="cell-input" type="text" data-field="title" value="${escapeHtml(t.title)}" placeholder="Título" />
+              <input class="cell-input" type="text" spellcheck="false" data-field="title" value="${escapeHtml(t.title)}" placeholder="Título" />
               <div class="final-name ${t.filename_collision ? "collision" : ""}">→ ${escapeHtml(t.proposed_filename)}</div>
               <div class="orig-name" title="Archivo original">${escapeHtml(t.original_filename)}</div>
               <div class="badges">${renderBadges(t)}</div>
@@ -553,19 +553,19 @@ function renderReviewView() {
           </td>
           <td>
             <div class="cell-stack">
-              <input class="cell-input" type="text" data-field="artist" value="${escapeHtml(t.artist)}" placeholder="Artista" />
-              <input class="cell-input secondary" type="text" data-field="album_artist" value="${escapeHtml(t.album_artist)}" placeholder="Artista del álbum (TPE2)" title="Artista del álbum (Auxio agrupa por este campo)" />
+              <input class="cell-input" type="text" spellcheck="false" data-field="artist" value="${escapeHtml(t.artist)}" placeholder="Artista" />
+              <input class="cell-input secondary" type="text" spellcheck="false" data-field="album_artist" value="${escapeHtml(t.album_artist)}" placeholder="Artista del álbum (TPE2)" title="Artista del álbum (Auxio agrupa por este campo)" />
             </div>
           </td>
           <td>
             <div class="cell-stack">
-              <input class="cell-input" type="text" data-field="album" value="${escapeHtml(t.album)}" placeholder="Álbum" />
-              <input class="cell-input secondary" type="text" data-field="genre" value="${escapeHtml(t.genre)}" placeholder="Género" />
+              <input class="cell-input" type="text" spellcheck="false" data-field="album" value="${escapeHtml(t.album)}" placeholder="Álbum" />
+              <input class="cell-input secondary" type="text" spellcheck="false" data-field="genre" value="${escapeHtml(t.genre)}" placeholder="Género" />
             </div>
           </td>
           <td>
             <div class="cell-stack">
-              <input class="cell-input" type="text" data-field="year" value="${escapeHtml(t.year)}" placeholder="Año" maxlength="4" />
+              <input class="cell-input" type="text" spellcheck="false" data-field="year" value="${escapeHtml(t.year)}" placeholder="Año" maxlength="4" />
               <div class="inline-pair">
                 <input class="cell-input secondary" type="number" min="0" data-field="track_number" value="${t.track_number || ""}" placeholder="#" title="Número de pista" />
                 <input class="cell-input secondary" type="number" min="0" data-field="track_total" value="${t.track_total || ""}" placeholder="Tot" title="Total de pistas del álbum" />
@@ -995,6 +995,51 @@ function bindEvents() {
   $("#modal-alts").addEventListener("click", (e) => e.target === $("#modal-alts") && closeAlternativesModal());
   $("#modal-cover").addEventListener("click", (e) => e.target === $("#modal-cover") && closeCoverModal());
 
+  // Atajos de teclado discretos (Esc cierra modales, / enfoca buscador en Paso 2)
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!$("#modal-alts").classList.contains("hidden")) closeAlternativesModal();
+      if (!$("#modal-cover").classList.contains("hidden")) closeCoverModal();
+      return;
+    }
+    if (
+      e.key === "/" &&
+      state.step === 2 &&
+      $("#modal-alts").classList.contains("hidden") &&
+      $("#modal-cover").classList.contains("hidden") &&
+      !/^(INPUT|TEXTAREA|SELECT)$/i.test(document.activeElement?.tagName || "")
+    ) {
+      e.preventDefault();
+      $("#table-search")?.focus();
+    }
+  });
+
+  // Toggle de tema (Oscuro: Consola Analógica / Claro: Catálogo Discográfico)
+  const themeBtn = $("#btn-theme-toggle");
+  const syncThemeBtn = () => {
+    if (!themeBtn) return;
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    themeBtn.title = isLight
+      ? "Cambiar a modo oscuro (Consola Analógica)"
+      : "Cambiar a modo claro (Catálogo Discográfico)";
+    themeBtn.setAttribute("aria-pressed", String(isLight));
+  };
+  syncThemeBtn();
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const nextIsLight = document.documentElement.getAttribute("data-theme") !== "light";
+      if (nextIsLight) {
+        document.documentElement.setAttribute("data-theme", "light");
+      } else {
+        document.documentElement.removeAttribute("data-theme");
+      }
+      try {
+        localStorage.setItem("dp3-theme", nextIsLight ? "light" : "dark");
+      } catch {}
+      syncThemeBtn();
+    });
+  }
+
   // Copy winget command
   $("#btn-copy-winget").addEventListener("click", async () => {
     await navigator.clipboard.writeText("winget install Gyan.FFmpeg");
@@ -1009,7 +1054,7 @@ function bindEvents() {
         <div style="display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px;">
           <div>
             <h2>DownloadP3 detenido correctamente</h2>
-            <p style="color:#94a3b8;">Ya puedes cerrar esta pestaña del navegador.</p>
+            <p style="color:var(--text-muted);">Ya puedes cerrar esta pestaña del navegador.</p>
           </div>
         </div>`;
     } catch {
