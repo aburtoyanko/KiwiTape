@@ -411,14 +411,28 @@ def compute_alerts(row: Dict[str, Any]) -> List[str]:
     return alerts
 
 
-def resolve_folder(folder_path: str, artist_hint: str, job: JobState) -> Dict[str, Any]:
+def resolve_folder(
+    folder_path: str,
+    artist_hint: str,
+    job: JobState,
+    filenames: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     folder = Path(folder_path).expanduser().resolve()
     if not folder.exists() or not folder.is_dir():
         raise ValueError(f"La carpeta no existe: {folder}")
 
-    mp3s = sorted(folder.glob("*.mp3"), key=lambda p: p.name.lower())
-    if not mp3s:
-        raise ValueError("No se encontraron archivos .mp3 en la carpeta seleccionada.")
+    if filenames is not None:
+        wanted = {Path(name).name.lower() for name in filenames if (name or "").strip()}
+        mp3s = [
+            p for p in sorted(folder.glob("*.mp3"), key=lambda p: p.name.lower())
+            if p.name.lower() in wanted
+        ]
+        if not mp3s:
+            raise ValueError("No se encontraron en la carpeta los archivos .mp3 descargados en esta sesión.")
+    else:
+        mp3s = sorted(folder.glob("*.mp3"), key=lambda p: p.name.lower())
+        if not mp3s:
+            raise ValueError("No se encontraron archivos .mp3 en la carpeta seleccionada.")
 
     artist_hint = (artist_hint or "").strip()
     discog = fetch_artist_discography(artist_hint, job=job) if artist_hint else []

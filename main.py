@@ -40,6 +40,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
 _uvicorn_server: Optional[uvicorn.Server] = None
+_shutdown_requested = False
 
 
 def _extract_hostname(host_header: str) -> str:
@@ -82,6 +83,7 @@ class DownloadRequest(BaseModel):
     folder: str = Field(..., min_length=1)
     quality: str = Field(default="auto")
     skip_duplicates: bool = Field(default=True)
+    no_playlist: bool = Field(default=False)
 
 
 class DeleteTracksRequest(BaseModel):
@@ -92,6 +94,7 @@ class DeleteTracksRequest(BaseModel):
 class ResolveRequest(BaseModel):
     folder: str = Field(..., min_length=1)
     artist: str = Field(default="")
+    filenames: Optional[List[str]] = Field(default=None)
 
 
 class ApplyRequest(BaseModel):
@@ -209,7 +212,12 @@ def open_folder(req: FolderRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="La carpeta no existe.")
     try:
         if os.name == "nt":
-            os.startfile(str(p))  # type: ignore[attr-defined]
+            norm_path = os.path.normpath(str(p))
+            explorer = Path(os.environ.get("WINDIR", r"C:\Windows")) / "explorer.exe"
+            if explorer.exists():
+                subprocess.Popen([str(explorer), norm_path])
+            else:
+                os.startfile(norm_path)  # type: ignore[attr-defined]
         else:
             subprocess.Popen(["xdg-open", str(p)])
         return {"ok": True}
@@ -225,7 +233,14 @@ def start_download(req: DownloadRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
     job = jobs.create_and_run(
         "download",
-        lambda j: download_youtube_to_mp3(safe_url, req.folder, req.quality, j, skip_duplicates=req.skip_duplicates),
+        lambda j: download_youtube_to_mp3(
+            safe_url,
+            req.folder,
+            req.quality,
+            j,
+            skip_duplicates=req.skip_duplicates,
+            no_playlist=req.no_playlist,
+        ),
     )
     return {"job_id": job.job_id}
 
@@ -243,11 +258,16 @@ def start_resolve(req: ResolveRequest) -> Dict[str, Any]:
     p = Path(req.folder).expanduser()
     if not p.exists() or not p.is_dir():
         raise HTTPException(status_code=400, detail=f"La carpeta no existe: {req.folder}")
-    if not list(p.glob("*.mp3")):
+    if req.filenames is not None:
+        wanted = {Path(name).name.lower() for name in req.filenames if (name or "").strip()}
+        matched = [f for f in p.glob("*.mp3") if f.name.lower() in wanted]
+        if not matched:
+            raise HTTPException(status_code=400, detail="No se encontraron los archivos .mp3 descargados en esta sesión.")
+    elif not list(p.glob("*.mp3")):
         raise HTTPException(status_code=400, detail="No se encontraron archivos .mp3 en esa carpeta.")
     job = jobs.create_and_run(
         "resolve",
-        lambda j: resolve_folder(str(p), req.artist, j),
+        lambda j: resolve_folder(str(p), req.artist, j, filenames=req.filenames),
     )
     return {"job_id": job.job_id}
 
@@ -318,6 +338,9 @@ def cover_preview(
 
 @app.post("/api/shutdown")
 def shutdown_server() -> Dict[str, Any]:
+    global _shutdown_requested
+    _shutdown_requested = True
+
     def _stop() -> None:
         time.sleep(0.35)
         if _uvicorn_server is not None:
@@ -392,6 +415,13 @@ def main() -> None:
     config = uvicorn.Config(app, host=args.host, port=port, log_level="warning")
     _uvicorn_server = uvicorn.Server(config)
     _uvicorn_server.run()
+
+    if _shutdown_requested:
+        print("\n  Servidor cerrado: Puedes cerrar esta ventana (Cierre automático en 15 segundos)\n", flush=True)
+        try:
+            time.sleep(15)
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

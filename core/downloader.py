@@ -8,7 +8,7 @@ import shutil
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import yt_dlp
 
@@ -28,7 +28,7 @@ ALLOWED_YOUTUBE_HOSTS = {
 
 
 def validate_youtube_url(url: str) -> str:
-    """Valida que la URL sea estrictamente HTTP/HTTPS hacia dominios oficiales de YouTube."""
+    """Valida que la URL sea estrictamente HTTP/HTTPS hacia un video o playlist válido de YouTube."""
     cleaned = (url or "").strip()
     if not cleaned:
         raise ValueError("Debes ingresar una URL válida de YouTube.")
@@ -38,6 +38,24 @@ def validate_youtube_url(url: str) -> str:
     host = (parsed.hostname or "").lower().rstrip(".")
     if host not in ALLOWED_YOUTUBE_HOSTS and not host.endswith(".youtube.com"):
         raise ValueError("Solo se permiten enlaces de YouTube (youtube.com, youtu.be o music.youtube.com).")
+
+    path = (parsed.path or "").strip("/")
+    qs = parse_qs(parsed.query or "")
+    has_video = bool(qs.get("v") and qs["v"][0].strip())
+    has_list = bool(qs.get("list") and qs["list"][0].strip())
+
+    if host in ("youtu.be", "www.youtu.be"):
+        seg = path.split("/", 1)[0] if path else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{6,}", seg):
+            raise ValueError("El enlace de youtu.be debe incluir un ID de video válido.")
+        return cleaned
+
+    if not path and not (has_video or has_list):
+        raise ValueError("Ingresa el enlace directo a un video o playlist de YouTube.")
+    if path == "watch" and not (has_video or has_list):
+        raise ValueError("El enlace de YouTube no contiene un video ni una playlist válida.")
+    if path == "playlist" and not has_list:
+        raise ValueError("El enlace de playlist de YouTube no contiene un parámetro list= válido.")
     return cleaned
 
 
@@ -104,12 +122,27 @@ def _build_quality_postprocessor(quality_mode: str) -> Dict[str, Any]:
     }
 
 
+def strip_playlist_from_url(url: str) -> str:
+    """Devuelve la URL apuntando únicamente al video individual (sin list/index)."""
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower().rstrip(".")
+    qs = parse_qs(parsed.query or "", keep_blank_values=False)
+    if host in ("youtu.be", "www.youtu.be"):
+        return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+    vid = (qs.get("v") or [""])[0].strip()
+    if vid:
+        new_query = urlencode({"v": vid})
+        return urlunparse((parsed.scheme, parsed.netloc, "/watch", "", new_query, ""))
+    return url.strip()
+
+
 def download_youtube_to_mp3(
     url: str,
     dest_folder: str,
     quality: str,
     job: JobState,
     skip_duplicates: bool = True,
+    no_playlist: bool = False,
 ) -> Dict[str, Any]:
     ffmpeg_dir = find_ffmpeg_dir()
     if not ffmpeg_dir:
@@ -122,6 +155,15 @@ def download_youtube_to_mp3(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     url = validate_youtube_url(url)
+    if no_playlist:
+        url = strip_playlist_from_url(url)
+
+    before_mp3s: Dict[str, int] = {}
+    for existing in out_dir.glob("*.mp3"):
+        try:
+            before_mp3s[existing.name] = existing.stat().st_mtime_ns
+        except OSError:
+            pass
 
     job.emit("progress", {"progress": 2, "message": "Analizando URL de YouTube..."})
 
@@ -131,11 +173,18 @@ def download_youtube_to_mp3(
     playlist_items_spec: Optional[str] = None
     skipped_duplicates = 0
     try:
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "ignoreerrors": True}) as probe:
+        probe_opts: Dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "ignoreerrors": True,
+            "noplaylist": bool(no_playlist),
+        }
+        with yt_dlp.YoutubeDL(probe_opts) as probe:
             info = probe.extract_info(url, download=False)
             if info:
                 entries = info.get("entries")
-                if entries is not None:
+                if entries is not None and not no_playlist:
                     entries_list = list(entries)
                     playlist_title = info.get("title") or ""
                     if skip_duplicates and len(entries_list) > 1:
@@ -274,6 +323,7 @@ def download_youtube_to_mp3(
         "ffmpeg_location": ffmpeg_dir,
         "postprocessors": [pp],
         "ignoreerrors": True,
+        "noplaylist": bool(no_playlist),
         "nooverwrites": False,
         "continuedl": True,
         "quiet": True,
@@ -283,7 +333,7 @@ def download_youtube_to_mp3(
         "logger": _Logger(),
         "windowsfilenames": True,
     }
-    if playlist_items_spec:
+    if playlist_items_spec and not no_playlist:
         ydl_opts["playlist_items"] = playlist_items_spec
     if pp_args:
         ydl_opts["postprocessor_args"] = pp_args
@@ -291,14 +341,36 @@ def download_youtube_to_mp3(
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([url])
 
+    # Consolidar exactamente los MP3 creados o actualizados en esta sesión
+    session_files: List[str] = []
+    seen_names = set()
+    for name in state["downloaded_files"]:
+        cand = out_dir / name
+        if cand.exists() and cand.suffix.lower() == ".mp3" and name not in seen_names:
+            seen_names.add(name)
+            session_files.append(name)
+
+    for mp3 in sorted(out_dir.glob("*.mp3"), key=lambda p: p.name.lower()):
+        if mp3.name in seen_names:
+            continue
+        try:
+            mtime_ns = mp3.stat().st_mtime_ns
+        except OSError:
+            continue
+        is_new_or_updated = (mp3.name not in before_mp3s) or (mtime_ns > before_mp3s[mp3.name])
+        matches_seen_id = any(f"[{vid}]" in mp3.stem for vid in state["seen_ids"] if vid)
+        if is_new_or_updated or matches_seen_id:
+            seen_names.add(mp3.name)
+            session_files.append(mp3.name)
+
     mp3_count = len(list(out_dir.glob("*.mp3")))
     return {
         "folder": str(out_dir),
         "playlist_title": playlist_title,
-        "downloaded_count": state["completed"],
+        "downloaded_count": len(session_files),
         "skipped_duplicates": skipped_duplicates,
         "total_mp3_in_folder": mp3_count,
-        "downloaded_files": state["downloaded_files"],
+        "downloaded_files": session_files,
         "warnings": state["failed"][:20],
         "quality": quality,
     }

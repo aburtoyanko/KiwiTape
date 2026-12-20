@@ -9,6 +9,7 @@ const state = {
   search: "",
   activeAltIdx: null,
   activeCoverIdx: null,
+  pendingDownloadChoice: null,
   activeEventSource: null,
   busy: false,
   ffmpegReady: true,
@@ -271,6 +272,107 @@ async function pickFolderInto(inputEl, onSelected) {
 }
 
 /* ==================== STEP 1: DOWNLOAD & RESOLVE ==================== */
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtu.be",
+  "www.youtu.be",
+]);
+
+function validateYouTubeUrlClient(raw) {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return { ok: false, error: "Ingresa una URL de YouTube." };
+
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return {
+      ok: false,
+      error: "Ingresa un enlace válido de YouTube (ej. https://www.youtube.com/watch?v=... o https://youtu.be/...).",
+    };
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "La URL debe comenzar con https:// o http://." };
+  }
+
+  const host = (parsed.hostname || "").toLowerCase().replace(/\.$/, "");
+  if (!ALLOWED_YOUTUBE_HOSTS.has(host) && !host.endsWith(".youtube.com")) {
+    return {
+      ok: false,
+      error: "Solo se permiten enlaces de YouTube (youtube.com, youtu.be o music.youtube.com).",
+    };
+  }
+
+  const path = (parsed.pathname || "").replace(/^\/+|\/+$/g, "");
+  const hasVideo = Boolean((parsed.searchParams.get("v") || "").trim());
+  const hasList = Boolean((parsed.searchParams.get("list") || "").trim());
+
+  if (host === "youtu.be" || host === "www.youtu.be") {
+    const seg = path.split("/")[0] || "";
+    if (!/^[A-Za-z0-9_-]{6,}$/.test(seg)) {
+      return { ok: false, error: "El enlace de youtu.be debe incluir un ID de video válido." };
+    }
+    return { ok: true };
+  }
+
+  if (!path && !hasVideo && !hasList) {
+    return { ok: false, error: "Ingresa el enlace directo a un video o playlist de YouTube." };
+  }
+  if (path === "watch" && !hasVideo && !hasList) {
+    return { ok: false, error: "El enlace de YouTube no contiene un video ni una playlist válida." };
+  }
+  if (path === "playlist" && !hasList) {
+    return { ok: false, error: "El enlace de playlist de YouTube no contiene un parámetro list= válido." };
+  }
+  return { ok: true };
+}
+
+function detectVideoWithList(raw) {
+  try {
+    const parsed = new URL((raw || "").trim());
+    const host = (parsed.hostname || "").toLowerCase().replace(/\.$/, "");
+    const listId = (parsed.searchParams.get("list") || "").trim();
+    if (!listId) return null;
+
+    let videoId = (parsed.searchParams.get("v") || "").trim();
+    if (!videoId && (host === "youtu.be" || host === "www.youtu.be")) {
+      const seg = (parsed.pathname || "").replace(/^\/+|\/+$/g, "").split("/")[0] || "";
+      if (/^[A-Za-z0-9_-]{6,}$/.test(seg)) videoId = seg;
+    }
+    if (!videoId) return null;
+
+    const isMix = /^(RD|UL)/i.test(listId);
+    return { videoId, listId, isMix };
+  } catch {
+    return null;
+  }
+}
+
+function openPlaylistChoiceModal(info, onSelect) {
+  state.pendingDownloadChoice = onSelect;
+  $("#modal-choice-title").textContent = info.isMix
+    ? "Enlace de Mix detectado"
+    : "Canción dentro de una playlist";
+  $("#modal-choice-desc").textContent = info.isMix
+    ? "Este enlace reproduce una canción específica dentro de un Mix automático de YouTube. ¿Quieres descargar solo esta canción o el Mix completo?"
+    : "Este enlace reproduce una canción dentro de una playlist de YouTube. ¿Quieres descargar solo esta canción o la playlist completa?";
+  $("#btn-choice-playlist").textContent = info.isMix ? "Mix completo" : "Playlist completa";
+  $("#modal-playlist-choice").classList.remove("hidden");
+}
+
+function closePlaylistChoiceModal() {
+  $("#modal-playlist-choice").classList.add("hidden");
+  state.pendingDownloadChoice = null;
+}
+
+function hideStep1Progress() {
+  $("#progress-card").classList.add("hidden");
+}
+
 function showStep1Progress(title, msg) {
   const card = $("#progress-card");
   card.classList.remove("hidden");
@@ -289,25 +391,31 @@ function appendLog(line) {
   log.scrollTop = log.scrollHeight;
 }
 
-async function runResolve(folder, artist) {
+async function runResolve(folder, artist, filenames = null) {
   setBusy(true);
   state.folder = folder;
   state.artistHint = artist;
   state.tracks = [];
 
-  showStep1Progress(
-    artist ? `Buscando metadatos (Modo Discografía: ${artist})...` : "Buscando metadatos oficiales...",
-    "Consultando YouTube Music, iTunes y Deezer..."
-  );
-
   try {
+    const body = { folder, artist };
+    if (Array.isArray(filenames) && filenames.length > 0) {
+      body.filenames = filenames;
+    }
     const r = await apiFetch("/api/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder, artist }),
+      body: JSON.stringify(body),
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || "No se pudo iniciar la resolución.");
+
+    showStep1Progress(
+      artist ? `Buscando metadatos (Modo Discografía: ${artist})...` : "Buscando metadatos oficiales...",
+      Array.isArray(filenames) && filenames.length > 0
+        ? `Analizando ${filenames.length} pista(s) descargada(s) en esta sesión...`
+        : "Consultando YouTube Music, iTunes y Deezer..."
+    );
 
     streamJob(data.job_id, {
       onEvent(ev) {
@@ -345,32 +453,66 @@ async function runResolve(folder, artist) {
     });
   } catch (err) {
     setBusy(false);
+    hideStep1Progress();
     toast(err.message, "err");
   }
 }
 
-async function runDownload(andResolve) {
+async function runDownload(andResolve, noPlaylistOverride = null) {
   const url = $("#yt-url").value.trim();
   const folder = $("#yt-folder").value.trim();
   const quality = $("#yt-quality").value;
   const artist = $("#yt-artist").value.trim();
   const skipDuplicates = $("#yt-skip-duplicates").checked;
 
-  if (!url) return toast("Ingresa una URL de YouTube.", "err");
-  if (!folder) return toast("Elige una carpeta destino.", "err");
-  if (!state.ffmpegReady) return toast("Instala FFmpeg antes de descargar desde YouTube.", "err");
+  const urlCheck = validateYouTubeUrlClient(url);
+  if (!urlCheck.ok) {
+    hideStep1Progress();
+    $("#yt-url").focus();
+    return toast(urlCheck.error, "err");
+  }
+  if (!folder) {
+    hideStep1Progress();
+    return toast("Elige una carpeta destino.", "err");
+  }
+  if (!state.ffmpegReady) {
+    hideStep1Progress();
+    return toast("Instala FFmpeg antes de descargar desde YouTube.", "err");
+  }
 
+  // Si la URL incluye video + Mix/playlist, preguntar antes de descargar todo
+  if (noPlaylistOverride === null) {
+    const mixInfo = detectVideoWithList(url);
+    if (mixInfo) {
+      openPlaylistChoiceModal(mixInfo, (onlySingle) => {
+        runDownload(andResolve, onlySingle);
+      });
+      return;
+    }
+  }
+
+  const noPlaylist = Boolean(noPlaylistOverride);
   setBusy(true);
-  showStep1Progress("Descargando desde YouTube a MP3...", "Conectando con yt-dlp...");
 
   try {
     const r = await apiFetch("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, folder, quality, skip_duplicates: skipDuplicates }),
+      body: JSON.stringify({
+        url,
+        folder,
+        quality,
+        skip_duplicates: skipDuplicates,
+        no_playlist: noPlaylist,
+      }),
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || "No se pudo iniciar la descarga.");
+
+    showStep1Progress(
+      noPlaylist ? "Descargando canción de YouTube a MP3..." : "Descargando desde YouTube a MP3...",
+      "Conectando con yt-dlp..."
+    );
 
     streamJob(data.job_id, {
       onEvent(ev) {
@@ -386,23 +528,37 @@ async function runDownload(andResolve) {
         }
       },
       onComplete(result) {
+        const sessionFiles = Array.isArray(result.downloaded_files) ? result.downloaded_files : [];
         const dupInfo = result.skipped_duplicates ? ` (${result.skipped_duplicates} duplicados omitidos)` : "";
-        appendLog(`Descarga finalizada: ${result.downloaded_count} nueva(s), ${result.total_mp3_in_folder} MP3 en carpeta${dupInfo}.`);
+
+        if (sessionFiles.length === 0) {
+          setBusy(false);
+          const firstWarn = result.warnings && result.warnings.length ? ` Detalle: ${result.warnings[0]}` : "";
+          appendLog(`No se pudo descargar ningún MP3 nuevo.${firstWarn}`);
+          $("#progress-message").textContent = `No se descargó ningún MP3.${firstWarn}`;
+          toast(`No se descargó ninguna canción nueva.${firstWarn}`, "err", {
+            duration: 15000,
+            playSound: true,
+          });
+          return;
+        }
+
+        appendLog(`Descarga finalizada: ${sessionFiles.length} pista(s) en esta sesión${dupInfo}.`);
         if (result.warnings && result.warnings.length) {
           toast(
-            `Descarga lista (${result.total_mp3_in_folder} MP3 en carpeta${dupInfo}) con ${result.warnings.length} aviso(s) de YouTube.`,
+            `Descarga lista (${sessionFiles.length} pista(s) nueva(s)${dupInfo}) con ${result.warnings.length} aviso(s) de YouTube.`,
             "info",
             { duration: 15000, playSound: true }
           );
         } else {
           toast(
-            `Descarga completada: ${result.total_mp3_in_folder} MP3 en carpeta${dupInfo}.`,
+            `Descarga completada: ${sessionFiles.length} pista(s) nueva(s)${dupInfo}.`,
             "ok",
             { duration: 15000, playSound: true }
           );
         }
-        if (andResolve && result.total_mp3_in_folder > 0) {
-          runResolve(result.folder, artist);
+        if (andResolve) {
+          runResolve(result.folder, artist, sessionFiles);
         } else {
           setBusy(false);
           $("#local-folder").value = result.folder;
@@ -417,6 +573,7 @@ async function runDownload(andResolve) {
     });
   } catch (err) {
     setBusy(false);
+    hideStep1Progress();
     toast(err.message, "err");
   }
 }
@@ -774,6 +931,7 @@ async function runApply() {
         }
       },
       onComplete(res) {
+        if (res.folder) state.folder = res.folder;
         $("#apply-progress-card").classList.add("hidden");
         $("#result-card").classList.remove("hidden");
 
@@ -948,11 +1106,26 @@ function bindEvents() {
 
   // Step 3 actions
   $("#btn-open-folder").addEventListener("click", async () => {
-    await apiFetch("/api/open-folder", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: state.folder }),
-    });
+    if (!state.folder) {
+      return toast("No hay una carpeta activa para abrir.", "err");
+    }
+    try {
+      const r = await apiFetch("/api/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: state.folder }),
+      });
+      if (!r.ok) {
+        let detail = "No se pudo abrir la carpeta en el Explorador.";
+        try {
+          const d = await r.json();
+          if (typeof d.detail === "string" && d.detail) detail = d.detail;
+        } catch {}
+        toast(detail, "err");
+      }
+    } catch {
+      toast("No se pudo conectar con el servidor para abrir la carpeta.", "err");
+    }
   });
 
   $("#btn-new-session").addEventListener("click", () => {
@@ -991,15 +1164,34 @@ function bindEvents() {
     toast("Portada personalizada aplicada.", "ok");
   });
 
+  // Modal elección Mix / Playlist
+  $("#btn-close-choice").addEventListener("click", closePlaylistChoiceModal);
+  $("#btn-choice-cancel").addEventListener("click", closePlaylistChoiceModal);
+  $("#btn-choice-single").addEventListener("click", () => {
+    const cb = state.pendingDownloadChoice;
+    closePlaylistChoiceModal();
+    cb?.(true);
+  });
+  $("#btn-choice-playlist").addEventListener("click", () => {
+    const cb = state.pendingDownloadChoice;
+    closePlaylistChoiceModal();
+    cb?.(false);
+  });
+
   // Cerrar modales al hacer clic fuera
   $("#modal-alts").addEventListener("click", (e) => e.target === $("#modal-alts") && closeAlternativesModal());
   $("#modal-cover").addEventListener("click", (e) => e.target === $("#modal-cover") && closeCoverModal());
+  $("#modal-playlist-choice").addEventListener(
+    "click",
+    (e) => e.target === $("#modal-playlist-choice") && closePlaylistChoiceModal()
+  );
 
   // Atajos de teclado discretos (Esc cierra modales, / enfoca buscador en Paso 2)
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!$("#modal-alts").classList.contains("hidden")) closeAlternativesModal();
       if (!$("#modal-cover").classList.contains("hidden")) closeCoverModal();
+      if (!$("#modal-playlist-choice").classList.contains("hidden")) closePlaylistChoiceModal();
       return;
     }
     if (
@@ -1007,6 +1199,7 @@ function bindEvents() {
       state.step === 2 &&
       $("#modal-alts").classList.contains("hidden") &&
       $("#modal-cover").classList.contains("hidden") &&
+      $("#modal-playlist-choice").classList.contains("hidden") &&
       !/^(INPUT|TEXTAREA|SELECT)$/i.test(document.activeElement?.tagName || "")
     ) {
       e.preventDefault();

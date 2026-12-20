@@ -338,6 +338,26 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: ELECCIÓN MIX / PLAYLIST ==================== -->
+  <div id="modal-playlist-choice" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-choice-title">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-choice-title">Enlace de Mix detectado</h3>
+        <button class="btn-icon" id="btn-close-choice" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-choice-body">
+        <p id="modal-choice-desc" class="muted">
+          Este enlace apunta a una canción dentro de un Mix de YouTube. ¿Qué deseas descargar?
+        </p>
+      </div>
+      <div class="modal-choice-actions">
+        <button class="btn btn-primary" id="btn-choice-single" type="button">Solo esta canción</button>
+        <button class="btn btn-secondary" id="btn-choice-playlist" type="button">Mix completo</button>
+        <button class="btn btn-ghost" id="btn-choice-cancel" type="button">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
