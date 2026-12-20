@@ -11,7 +11,7 @@ Aplicación web local autocontenida (**FastAPI + Uvicorn + HTML/CSS/JS**) para d
 ### Opción 1 — Ejecutable listo (`DownloadP3.exe`, recomendado para usuarios finales)
 1. Ve a la pestaña **Releases** de este repositorio y descarga **`DownloadP3-Windows.zip`**.
 2. Descomprime el ZIP y haz doble clic en **`DownloadP3.exe`**.
-   - Ya incluye Python 3.12, todas las librerías y **FFmpeg** embebidos.
+   - Ya incluye Python 3.12, todas las librerías y **FFmpeg** integrados.
    - Se abrirá automáticamente en tu navegador (`http://127.0.0.1:8765`).
    - *(Si Windows SmartScreen muestra un aviso porque el `.exe` no tiene firma comercial, pulsa **Más información → Ejecutar de todas formas**).*
 
