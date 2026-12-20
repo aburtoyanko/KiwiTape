@@ -1,0 +1,23 @@
+# Caché local de portadas y logs generados en ejecución
+cache/
+
+# Entornos virtuales y bytecode de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Binarios portables opcionales (ej. ffmpeg.exe)
+bin/
+
+# Evitar subir MP3 descargados accidentalmente (conservando el sonido de notificación)
+*.mp3
+!static/notify.mp3
+
+# Archivos de sistema y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
