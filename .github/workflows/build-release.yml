@@ -69,8 +69,6 @@ jobs:
             } catch {}
             Start-Sleep -Milliseconds 500
           }
-          try { Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/shutdown" -Method Post -TimeoutSec 3 | Out-Null } catch {}
-          Start-Sleep -Milliseconds 800
           if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
           if (-not $ok) { throw "DownloadP3.exe failed health smoke test!" }
 

@@ -8,6 +8,7 @@ import shutil
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import yt_dlp
 
@@ -15,6 +16,29 @@ from core.jobs import JobState
 from core.paths import APP_DIR
 
 BASE_DIR = APP_DIR
+
+ALLOWED_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+}
+
+
+def validate_youtube_url(url: str) -> str:
+    """Valida que la URL sea estrictamente HTTP/HTTPS hacia dominios oficiales de YouTube."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        raise ValueError("Debes ingresar una URL válida de YouTube.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("La URL debe comenzar con https:// o http://.")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host not in ALLOWED_YOUTUBE_HOSTS and not host.endswith(".youtube.com"):
+        raise ValueError("Solo se permiten enlaces de YouTube (youtube.com, youtu.be o music.youtube.com).")
+    return cleaned
 
 
 def _norm_playlist_title(title: str) -> str:
@@ -97,9 +121,7 @@ def download_youtube_to_mp3(
     out_dir = Path(dest_folder).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    url = url.strip()
-    if not url:
-        raise ValueError("Debes ingresar una URL válida de YouTube.")
+    url = validate_youtube_url(url)
 
     job.emit("progress", {"progress": 2, "message": "Analizando URL de YouTube..."})
 

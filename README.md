@@ -75,6 +75,15 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
 
 ---
 
+## Seguridad local
+
+- **Solo escucha en `127.0.0.1`** (inaccesible desde tu red Wi-Fi o internet).
+- **Token aleatorio por sesión (`X-DP3-Token`) + validación estricta de `Host` y `Origin`:** protege todos los endpoints locales contra CSRF y ataques de *DNS Rebinding* desde otras pestañas del navegador.
+- **Lista blanca de YouTube** en `/api/download` (solo `youtube.com`, `youtu.be` y `music.youtube.com`) y **protección anti-SSRF** en `/api/cover-preview` (solo IPs públicas HTTPS/HTTP y límite de 10 MB).
+- **Sin credenciales ni cookies:** las consultas se hacen de forma anónima y los archivos eliminados en revisión se envían a la **Papelera de Reciclaje de Windows**.
+
+---
+
 ## Uso para desarrolladores y generación de Releases (`.exe`)
 
 ### Ejecución manual (si ya tienes Python y FFmpeg)

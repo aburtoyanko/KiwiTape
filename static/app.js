@@ -17,6 +17,14 @@ const state = {
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+const SESSION_TOKEN = document.querySelector('meta[name="dp3-token"]')?.getAttribute("content") || "";
+
+function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (SESSION_TOKEN) headers.set("X-DP3-Token", SESSION_TOKEN);
+  return fetch(url, { ...options, headers });
+}
+
 const COMPILATION_WORDS = [
   "greatest hits", "very best", "essential", "platinum collection", "super hits",
   "the highlights", "smash hits", "grandes exitos", "grandes éxitos", "20 exitos",
@@ -97,6 +105,7 @@ function coverPreviewUrl(track, size = 180) {
     is_yt: track.cover_is_yt_thumb ? "true" : "false",
     vid: track.video_id || "",
     size: String(size),
+    token: SESSION_TOKEN,
   });
   return `/api/cover-preview?${params.toString()}`;
 }
@@ -163,7 +172,7 @@ function closeEventSource() {
 
 function streamJob(jobId, handlers) {
   closeEventSource();
-  const es = new EventSource(`/api/jobs/${jobId}/events`);
+  const es = new EventSource(`/api/jobs/${jobId}/events?token=${encodeURIComponent(SESSION_TOKEN)}`);
   state.activeEventSource = es;
 
   es.onmessage = (e) => {
@@ -196,7 +205,7 @@ function streamJob(jobId, handlers) {
 /* ==================== INIT & HEALTH ==================== */
 async function initHealth() {
   try {
-    const res = await fetch("/api/health");
+    const res = await apiFetch("/api/config");
     const data = await res.json();
     state.ffmpegReady = !!data.ffmpeg_ready;
     const badge = $("#ffmpeg-badge");
@@ -226,7 +235,7 @@ async function checkLocalFolder(path) {
     return;
   }
   try {
-    const r = await fetch(`/api/folder-info?path=${encodeURIComponent(path.trim())}`);
+    const r = await apiFetch(`/api/folder-info?path=${encodeURIComponent(path.trim())}`);
     const d = await r.json();
     if (!d.exists) {
       statusEl.textContent = "La carpeta indicada no existe.";
@@ -246,7 +255,7 @@ async function checkLocalFolder(path) {
 
 async function pickFolderInto(inputEl, onSelected) {
   try {
-    const r = await fetch("/api/pick-folder", {
+    const r = await apiFetch("/api/pick-folder", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ initial_dir: inputEl.value || "" }),
@@ -292,7 +301,7 @@ async function runResolve(folder, artist) {
   );
 
   try {
-    const r = await fetch("/api/resolve", {
+    const r = await apiFetch("/api/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folder, artist }),
@@ -355,7 +364,7 @@ async function runDownload(andResolve) {
   showStep1Progress("Descargando desde YouTube a MP3...", "Conectando con yt-dlp...");
 
   try {
-    const r = await fetch("/api/download", {
+    const r = await apiFetch("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, folder, quality, skip_duplicates: skipDuplicates }),
@@ -596,7 +605,7 @@ async function deleteTracksByIndices(indices, confirmMsg) {
 
   const filenames = indices.map((i) => state.tracks[i].original_filename);
   try {
-    const r = await fetch("/api/delete-tracks", {
+    const r = await apiFetch("/api/delete-tracks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folder: state.folder, filenames }),
@@ -638,7 +647,7 @@ function renderAlternativesList(list) {
   }
   box.innerHTML = list
     .map((alt, i) => {
-      const preview = `/api/cover-preview?url=${encodeURIComponent(alt.cover_url || "")}&is_yt=false&size=140`;
+      const preview = `/api/cover-preview?url=${encodeURIComponent(alt.cover_url || "")}&is_yt=false&size=140&token=${encodeURIComponent(SESSION_TOKEN)}`;
       const compBadge = alt.is_compilation ? `<span class="badge badge-warn">Recopilatorio</span>` : "";
       const trk = alt.track_number ? ` · Pista ${alt.track_number}${alt.track_total ? "/" + alt.track_total : ""}` : "";
       return `
@@ -702,7 +711,7 @@ async function runModalSearch() {
   const box = $("#modal-alts-list");
   box.innerHTML = `<p class="muted" style="text-align:center; padding:24px;">Buscando en iTunes y Deezer...</p>`;
   try {
-    const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    const r = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
     const d = await r.json();
     const list = d.results || [];
     if (state.activeAltIdx !== null) {
@@ -746,7 +755,7 @@ async function runApply() {
 
   try {
     const payload = state.tracks.map(({ alternatives, ...rest }) => rest);
-    const r = await fetch("/api/apply", {
+    const r = await apiFetch("/api/apply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folder: state.folder, tracks: payload }),
@@ -939,7 +948,7 @@ function bindEvents() {
 
   // Step 3 actions
   $("#btn-open-folder").addEventListener("click", async () => {
-    await fetch("/api/open-folder", {
+    await apiFetch("/api/open-folder", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: state.folder }),
@@ -970,6 +979,9 @@ function bindEvents() {
   $("#btn-save-cover-url").addEventListener("click", () => {
     const url = $("#modal-cover-url").value.trim();
     if (!url || state.activeCoverIdx === null) return;
+    if (!/^https?:\/\//i.test(url)) {
+      return toast("La URL de portada debe empezar con https:// o http://.", "err");
+    }
     const t = state.tracks[state.activeCoverIdx];
     t.cover_url = url;
     t.cover_is_yt_thumb = false;
@@ -992,7 +1004,7 @@ function bindEvents() {
   // Shutdown server
   $("#btn-shutdown").addEventListener("click", async () => {
     try {
-      await fetch("/api/shutdown", { method: "POST" });
+      await apiFetch("/api/shutdown", { method: "POST" });
       document.body.innerHTML = `
         <div style="display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px;">
           <div>

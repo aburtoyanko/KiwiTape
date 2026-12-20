@@ -7,10 +7,13 @@ from ctypes import wintypes
 import datetime
 import hashlib
 import io
+import ipaddress
 import json
 import os
+import socket
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import requests
 from mutagen.id3 import (
@@ -39,6 +42,71 @@ LOGS_DIR = BASE_DIR / "cache" / "logs"
 
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "DownloadP3-Tagger/1.0"})
+
+MAX_COVER_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB máx.
+
+
+def is_safe_public_url(url: str) -> bool:
+    """Protección anti-SSRF: permite solo HTTP/HTTPS hacia direcciones IP públicas."""
+    try:
+        parsed = urlparse((url or "").strip())
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not host or host in ("localhost", "ip6-localhost"):
+            return False
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for info in infos:
+            ip_str = info[4][0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            ):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _safe_fetch_image_bytes(url: str) -> Optional[bytes]:
+    """Descarga una imagen verificando cada salto de redirección contra SSRF y límite de tamaño."""
+    current = url
+    for _ in range(4):
+        if not is_safe_public_url(current):
+            return None
+        r = SESSION.get(current, timeout=15, allow_redirects=False, stream=True)
+        if r.status_code in (301, 302, 303, 307, 308):
+            loc = r.headers.get("Location")
+            r.close()
+            if not loc:
+                return None
+            current = requests.compat.urljoin(current, loc)
+            continue
+        if r.status_code != 200:
+            r.close()
+            return None
+        chunks: List[bytes] = []
+        total = 0
+        try:
+            for chunk in r.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_COVER_DOWNLOAD_BYTES:
+                    return None
+                chunks.append(chunk)
+        finally:
+            r.close()
+        content = b"".join(chunks)
+        return content if len(content) > 1500 else None
+    return None
 
 
 def trim_black_bars(img: Image.Image, threshold: int = 18) -> Image.Image:
@@ -102,10 +170,10 @@ def get_cover_bytes(url: str, is_yt: bool, vid: str = "", size: int = 600) -> Op
 
     for u in urls:
         try:
-            r = SESSION.get(u, timeout=15)
-            if r.status_code == 200 and len(r.content) > 1500:
+            raw = _safe_fetch_image_bytes(u)
+            if raw:
                 use_yt = is_yt or ("ytimg.com" in u) or ("googleusercontent.com" in u)
-                data = process_cover_image(r.content, is_yt=use_yt, size=size)
+                data = process_cover_image(raw, is_yt=use_yt, size=size)
                 cf.write_bytes(data)
                 return data
         except Exception:

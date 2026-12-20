@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -14,27 +15,66 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from core.downloader import download_youtube_to_mp3, find_ffmpeg_dir
+from core.downloader import download_youtube_to_mp3, find_ffmpeg_dir, validate_youtube_url
 from core.jobs import JobManager
 from core.metadata import manual_search, resolve_folder
 from core.paths import APP_DIR, RESOURCE_DIR, is_frozen
-from core.tagger import apply_and_verify, delete_tracks_files, get_cover_bytes
+from core.tagger import apply_and_verify, delete_tracks_files, get_cover_bytes, is_safe_public_url
 
 BASE_DIR = APP_DIR
 STATIC_DIR = RESOURCE_DIR / "static"
+
+SESSION_TOKEN = secrets.token_urlsafe(24)
+ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 app = FastAPI(title="DownloadP3", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
 _uvicorn_server: Optional[uvicorn.Server] = None
+
+
+def _extract_hostname(host_header: str) -> str:
+    h = (host_header or "").strip().lower()
+    if h.startswith("["):
+        return h[1:].split("]", 1)[0]
+    return h.split(":", 1)[0]
+
+
+@app.middleware("http")
+async def local_security_middleware(request: Request, call_next):
+    # 1. Bloquear DNS Rebinding validando estrictamente la cabecera Host
+    host_name = _extract_hostname(request.headers.get("host", ""))
+    if host_name not in ALLOWED_LOCAL_HOSTS:
+        return JSONResponse(status_code=403, content={"detail": "Host no permitido."})
+
+    # 2. Bloquear solicitudes cross-origin (CSRF) si el navegador envía Origin
+    origin = request.headers.get("origin")
+    if origin:
+        parsed_origin = urlparse(origin)
+        if parsed_origin.scheme != "http" or (parsed_origin.hostname or "").lower() not in ALLOWED_LOCAL_HOSTS:
+            return JSONResponse(status_code=403, content={"detail": "Origen no permitido."})
+
+    # 3. Exigir token aleatorio de sesión en todos los endpoints /api/* (salvo /api/health)
+    path = request.url.path
+    if path.startswith("/api/") and path != "/api/health":
+        provided = request.headers.get("x-dp3-token") or request.query_params.get("token") or ""
+        if not secrets.compare_digest(provided, SESSION_TOKEN):
+            return JSONResponse(status_code=401, content={"detail": "Token de sesión inválido o ausente."})
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 class DownloadRequest(BaseModel):
@@ -76,19 +116,32 @@ def _default_music_dir() -> str:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(str(STATIC_DIR / "index.html"))
+def index() -> HTMLResponse:
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    meta_tag = f'<meta name="dp3-token" content="{SESSION_TOKEN}" />'
+    html = html.replace("</head>", f"  {meta_tag}\n</head>", 1)
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
+    """Comprobación pública mínima (sin exponer rutas locales)."""
     ff = find_ffmpeg_dir()
     return {
         "ok": True,
         "app": "DownloadP3",
         "version": "1.0.0",
         "ffmpeg_ready": bool(ff),
-        "ffmpeg_dir": ff or "",
+    }
+
+
+@app.get("/api/config")
+def app_config() -> Dict[str, Any]:
+    """Configuración protegida con token de sesión."""
+    ff = find_ffmpeg_dir()
+    return {
+        "ok": True,
+        "ffmpeg_ready": bool(ff),
         "default_folder": _default_music_dir(),
     }
 
@@ -166,9 +219,13 @@ def open_folder(req: FolderRequest) -> Dict[str, Any]:
 
 @app.post("/api/download")
 def start_download(req: DownloadRequest) -> Dict[str, Any]:
+    try:
+        safe_url = validate_youtube_url(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     job = jobs.create_and_run(
         "download",
-        lambda j: download_youtube_to_mp3(req.url, req.folder, req.quality, j, skip_duplicates=req.skip_duplicates),
+        lambda j: download_youtube_to_mp3(safe_url, req.folder, req.quality, j, skip_duplicates=req.skip_duplicates),
     )
     return {"job_id": job.job_id}
 
@@ -247,6 +304,8 @@ def cover_preview(
     vid: str = Query(default=""),
     size: int = Query(default=240, ge=64, le=600),
 ) -> Response:
+    if url and not is_safe_public_url(url):
+        raise HTTPException(status_code=400, detail="URL de portada no permitida.")
     data = get_cover_bytes(url=url, is_yt=is_yt, vid=vid, size=size)
     if not data:
         raise HTTPException(status_code=404, detail="Portada no disponible")
