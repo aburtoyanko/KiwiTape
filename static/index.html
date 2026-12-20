@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DownloadP3 — Descarga y Metadatos MP3</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- HEADER -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="2.5"></circle>
+            <path d="M12 3v3"></path>
+            <path d="M12 18v3"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>DownloadP3</h1>
+          <span class="brand-sub">ID3v2.3 · Portadas 600×600 · Listo para Auxio</span>
+        </div>
+      </div>
+
+      <nav class="stepper" aria-label="Pasos">
+        <button class="step-pill active" data-step="1" id="step-btn-1">
+          <span class="step-num">1</span> Origen
+        </button>
+        <span class="step-sep">›</span>
+        <button class="step-pill" data-step="2" id="step-btn-2" disabled>
+          <span class="step-num">2</span> Revisión
+        </button>
+        <span class="step-sep">›</span>
+        <button class="step-pill" data-step="3" id="step-btn-3" disabled>
+          <span class="step-num">3</span> Resultado
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="ffmpeg-badge" class="status-pill muted" title="Estado de FFmpeg">Comprobando...</span>
+        <button id="btn-shutdown" class="btn btn-ghost btn-sm" title="Detener servidor local">Cerrar servidor</button>
+      </div>
+    </header>
+
+    <!-- ALERTA FFMPEG (solo si falta en otro PC) -->
+    <div id="ffmpeg-warning" class="banner banner-warn hidden">
+      <div>
+        <strong>FFmpeg no detectado en este equipo.</strong> Puedes etiquetar carpetas locales sin problema, pero para descargar desde YouTube necesitas FFmpeg.
+        Instálalo en PowerShell con: <code>winget install Gyan.FFmpeg</code> (o copia <code>ffmpeg.exe</code> en la carpeta <code>bin\</code> de DownloadP3).
+      </div>
+      <button id="btn-copy-winget" class="btn btn-sm btn-secondary">Copiar comando</button>
+    </div>
+
+    <!-- TOAST DE NOTIFICACIONES -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- ==================== PASO 1: ORIGEN ==================== -->
+    <main class="main-content">
+      <section id="view-step-1" class="view-section">
+        <div class="hero-card">
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" data-tab="youtube" id="tab-youtube" role="tab">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Descargar desde YouTube
+            </button>
+            <button class="tab-btn" data-tab="local" id="tab-local" role="tab">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              Carpeta local de MP3
+            </button>
+          </div>
+
+          <!-- PESTAÑA YOUTUBE -->
+          <div id="panel-youtube" class="tab-panel">
+            <div class="form-grid">
+              <div class="field full">
+                <label for="yt-url">URL de YouTube (playlist o canción individual)</label>
+                <input type="url" id="yt-url" placeholder="https://www.youtube.com/playlist?list=... o https://youtu.be/..." autocomplete="off" />
+              </div>
+
+              <div class="field full">
+                <label for="yt-folder">Carpeta destino para guardar los MP3</label>
+                <div class="input-with-btn">
+                  <input type="text" id="yt-folder" placeholder="C:\Users\...\Musica\Mi Playlist" />
+                  <button class="btn btn-secondary" id="btn-pick-yt-folder" type="button">Explorar...</button>
+                </div>
+                <small class="hint">Se creará automáticamente si no existe. Conserva el <code>[ID]</code> de YouTube para identificar cada pista.</small>
+              </div>
+
+              <div class="field">
+                <label for="yt-quality">Calidad MP3</label>
+                <select id="yt-quality">
+                  <option value="auto" selected>Auto (≥192k · Mejor VBR V0 disponible)</option>
+                  <option value="192">192 kbps (CBR)</option>
+                  <option value="256">256 kbps (CBR)</option>
+                  <option value="320">320 kbps (CBR máxima)</option>
+                </select>
+                <small class="hint">Auto usa el mejor audio de YouTube (VBR V0 ~220–320k).</small>
+              </div>
+
+              <div class="field">
+                <label for="yt-artist">Artista / OST <span class="opt-tag">Opcional</span></label>
+                <input type="text" id="yt-artist" placeholder="Ej: System Of A Down, Heaven Pierce Her..." />
+                <small class="hint">Activa el <strong>Modo Discografía oficial</strong> en iTunes (ideal para bandas o OST).</small>
+              </div>
+
+              <div class="field full">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="yt-skip-duplicates" checked />
+                  <span>Omitir canciones con título duplicado en playlists de YouTube</span>
+                </label>
+                <small class="hint">Evita descargar múltiples copias de la misma canción cuando una playlist incluye versiones Single + Álbum con distinto ID.</small>
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button class="btn btn-primary btn-lg" id="btn-yt-download-resolve" type="button">
+                Descargar y buscar metadatos
+              </button>
+              <button class="btn btn-secondary" id="btn-yt-download-only" type="button">
+                Solo descargar MP3
+              </button>
+            </div>
+          </div>
+
+          <!-- PESTAÑA LOCAL -->
+          <div id="panel-local" class="tab-panel hidden">
+            <div class="form-grid">
+              <div class="field full">
+                <label for="local-folder">Carpeta con archivos .mp3</label>
+                <div class="input-with-btn">
+                  <input type="text" id="local-folder" placeholder="Selecciona o pega la ruta de la carpeta..." />
+                  <button class="btn btn-secondary" id="btn-pick-local-folder" type="button">Explorar...</button>
+                </div>
+                <div id="local-folder-status" class="folder-status muted">Selecciona una carpeta para ver cuántos archivos .mp3 contiene.</div>
+              </div>
+
+              <div class="field full">
+                <label for="local-artist">Artista / OST <span class="opt-tag">Opcional</span></label>
+                <input type="text" id="local-artist" placeholder="Ej: System Of A Down, Heaven Pierce Her, Daft Punk..." />
+                <small class="hint">Si toda la carpeta es de un mismo artista o banda sonora, escribirlo aquí carga su discografía oficial de iTunes para un emparejamiento exacto.</small>
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button class="btn btn-primary btn-lg" id="btn-local-resolve" type="button">
+                Buscar metadatos (Dry-Run)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL DE PROGRESO EN VIVO (DESCARGA / RESOLUCIÓN) -->
+        <div id="progress-card" class="progress-card hidden">
+          <div class="progress-head">
+            <div>
+              <h3 id="progress-title">Procesando...</h3>
+              <p id="progress-message" class="muted">Iniciando...</p>
+            </div>
+            <span id="progress-pct" class="progress-pct">0%</span>
+          </div>
+          <div class="progress-bar-track">
+            <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
+          </div>
+          <div id="progress-log" class="progress-log"></div>
+        </div>
+      </section>
+
+      <!-- ==================== PASO 2: REVISIÓN VISUAL ==================== -->
+      <section id="view-step-2" class="view-section hidden">
+        <div class="review-toolbar">
+          <div class="review-header-row">
+            <div>
+              <h2>Revisión previa (Dry-Run)</h2>
+              <p class="muted" id="review-folder-label"></p>
+            </div>
+            <div class="review-top-actions">
+              <button class="btn btn-ghost" id="btn-back-step-1" type="button">← Cambiar origen</button>
+              <button class="btn btn-danger hidden" id="btn-delete-duplicates" type="button" title="Mantiene la mejor copia de cada canción repetida y envía las copias extra a la Papelera">
+                Eliminar duplicados (<span id="dup-extra-count">0</span>)
+              </button>
+              <button class="btn btn-secondary" id="btn-bulk-youtube" type="button" title="Enviar todas las pistas actualmente visibles en el filtro al álbum YouTube">
+                Enviar visibles a álbum YouTube
+              </button>
+            </div>
+          </div>
+
+          <div class="filters-row">
+            <div class="filter-pills" id="filter-pills">
+              <button class="pill active" data-filter="all">Todas <span id="cnt-all">0</span></button>
+              <button class="pill" data-filter="official">Oficiales <span id="cnt-official">0</span></button>
+              <button class="pill pill-warn" data-filter="alerts">Con alertas <span id="cnt-alerts">0</span></button>
+              <button class="pill pill-info" data-filter="youtube">Álbum YouTube <span id="cnt-youtube">0</span></button>
+              <button class="pill pill-danger" data-filter="collision">Colisiones <span id="cnt-collision">0</span></button>
+            </div>
+            <input type="search" id="table-search" class="search-input" placeholder="Filtrar por título, artista o álbum..." />
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="tracks-table">
+            <thead>
+              <tr>
+                <th class="col-cover">Portada</th>
+                <th class="col-title">Título y archivo final</th>
+                <th class="col-artist">Artista / Artista del álbum</th>
+                <th class="col-album">Álbum / Género</th>
+                <th class="col-meta">Año / Pista</th>
+                <th class="col-actions">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="tracks-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- BARRA INFERIOR FIJA PARA APLICAR -->
+        <div class="sticky-footer">
+          <div id="footer-status" class="footer-status">
+            Listo para escribir ID3v2.3 (UTF-16), portadas 600×600 JPEG y renombrar a <code>Título.mp3</code>.
+          </div>
+          <button id="btn-apply-all" class="btn btn-success btn-lg" type="button">
+            Aplicar y verificar (<span id="apply-count">0</span>)
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== PASO 3: RESULTADO ==================== -->
+      <section id="view-step-3" class="view-section hidden">
+        <div id="apply-progress-card" class="progress-card">
+          <div class="progress-head">
+            <div>
+              <h3 id="apply-progress-title">Aplicando metadatos y verificando...</h3>
+              <p id="apply-progress-msg" class="muted">Descargando portadas 600×600...</p>
+            </div>
+            <span id="apply-progress-pct" class="progress-pct">0%</span>
+          </div>
+          <div class="progress-bar-track">
+            <div id="apply-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="result-card" class="result-card hidden">
+          <div class="result-hero">
+            <div id="result-icon" class="result-icon ok">✓</div>
+            <div>
+              <h2 id="result-headline">0 / 0 archivos verificados OK</h2>
+              <p id="result-subtitle" class="muted"></p>
+            </div>
+          </div>
+
+          <div id="result-errors-box" class="errors-box hidden">
+            <h4>Errores detectados</h4>
+            <ul id="result-errors-list"></ul>
+          </div>
+
+          <div class="albums-summary">
+            <h4>Distribución de álbumes</h4>
+            <div id="result-albums-chips" class="album-chips"></div>
+          </div>
+
+          <div class="result-tip">
+            <strong>Tip para Auxio (Android):</strong> al copiar la carpeta al celular, abre Auxio y pulsa <em>Actualizar / Reindexar biblioteca</em> para ver todas las portadas y álbumes agrupados correctamente.
+          </div>
+
+          <div class="actions-row">
+            <button class="btn btn-primary btn-lg" id="btn-open-folder" type="button">Abrir carpeta en el Explorador</button>
+            <button class="btn btn-secondary" id="btn-new-session" type="button">Procesar otra playlist</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: VER ALTERNATIVAS ==================== -->
+  <div id="modal-alts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-alts-title">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-alts-title">Alternativas oficiales</h3>
+          <p id="modal-alts-sub" class="muted"></p>
+        </div>
+        <button class="btn-icon" id="btn-close-alts" type="button" aria-label="Cerrar">✕</button>
+      </div>
+
+      <div class="modal-search-bar">
+        <input type="text" id="modal-search-input" placeholder="Buscar manualmente en iTunes y Deezer (ej: Artist Song Album)..." />
+        <button class="btn btn-primary" id="btn-modal-search" type="button">Buscar</button>
+      </div>
+
+      <div id="modal-alts-list" class="alts-list"></div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-modal-to-youtube" type="button">Enviar esta pista a álbum YouTube</button>
+        <button class="btn btn-ghost" id="btn-modal-cancel" type="button">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PORTADA PERSONALIZADA ==================== -->
+  <div id="modal-cover" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-cover-title">Vista previa de portada</h3>
+        <button class="btn-icon" id="btn-close-cover" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="cover-preview-large">
+        <img id="modal-cover-img" src="" alt="Portada" />
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label for="modal-cover-url">URL de portada personalizada (opcional)</label>
+        <div class="input-with-btn">
+          <input type="url" id="modal-cover-url" placeholder="https://..." />
+          <button class="btn btn-primary" id="btn-save-cover-url" type="button">Usar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

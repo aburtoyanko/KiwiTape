@@ -1,0 +1,8 @@
+fastapi>=0.115.0
+uvicorn>=0.23.0
+yt-dlp>=2025.1.1
+mutagen>=1.47.0
+pillow>=10.0.0
+requests>=2.31.0
+rapidfuzz>=3.9.0
+ytmusicapi>=1.8.0

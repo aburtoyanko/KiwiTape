@@ -1,0 +1,320 @@
+"""DownloadP3 — Servidor local FastAPI + Uvicorn + SSE."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from core.downloader import download_youtube_to_mp3, find_ffmpeg_dir
+from core.jobs import JobManager
+from core.metadata import manual_search, resolve_folder
+from core.tagger import apply_and_verify, delete_tracks_files, get_cover_bytes
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+
+app = FastAPI(title="DownloadP3", version="1.0.0")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+jobs = JobManager(max_workers=3)
+_uvicorn_server: Optional[uvicorn.Server] = None
+
+
+class DownloadRequest(BaseModel):
+    url: str = Field(..., min_length=4)
+    folder: str = Field(..., min_length=1)
+    quality: str = Field(default="auto")
+    skip_duplicates: bool = Field(default=True)
+
+
+class DeleteTracksRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    filenames: List[str] = Field(..., min_length=1)
+
+
+class ResolveRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    artist: str = Field(default="")
+
+
+class ApplyRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    tracks: List[Dict[str, Any]]
+
+
+class FolderRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+
+
+class PickFolderRequest(BaseModel):
+    initial_dir: str = Field(default="")
+
+
+def _default_music_dir() -> str:
+    home = Path.home()
+    for cand in (home / "Music", home / "Desktop", home):
+        if cand.exists():
+            return str(cand)
+    return str(home)
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/api/health")
+def health() -> Dict[str, Any]:
+    ff = find_ffmpeg_dir()
+    return {
+        "ok": True,
+        "app": "DownloadP3",
+        "version": "1.0.0",
+        "ffmpeg_ready": bool(ff),
+        "ffmpeg_dir": ff or "",
+        "default_folder": _default_music_dir(),
+    }
+
+
+@app.get("/api/folder-info")
+def folder_info(path: str = Query(..., min_length=1)) -> Dict[str, Any]:
+    p = Path(path).expanduser()
+    exists = p.exists() and p.is_dir()
+    mp3s = sorted(p.glob("*.mp3"), key=lambda x: x.name.lower()) if exists else []
+    return {
+        "path": str(p.resolve()) if exists else str(p),
+        "exists": exists,
+        "mp3_count": len(mp3s),
+        "sample": [x.name for x in mp3s[:5]],
+    }
+
+
+@app.post("/api/pick-folder")
+def pick_folder(req: PickFolderRequest) -> Dict[str, Any]:
+    """Abre el diálogo nativo de Windows en un subproceso limpio para evitar bloqueos de tkinter."""
+    init = req.initial_dir.strip() if req.initial_dir else _default_music_dir()
+    if not Path(init).exists():
+        init = _default_music_dir()
+
+    code = (
+        "import sys, tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+        "p = filedialog.askdirectory(title='Seleccionar carpeta de música', initialdir=sys.argv[1]); "
+        "r.destroy(); print(p or '')"
+    )
+    try:
+        out = subprocess.check_output(
+            [sys.executable, "-c", code, init],
+            text=True,
+            encoding="utf-8",
+            timeout=180,
+        ).strip()
+    except subprocess.TimeoutExpired:
+        return {"cancelled": True, "path": "", "mp3_count": 0}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo abrir el selector de carpetas: {exc}")
+
+    if not out:
+        return {"cancelled": True, "path": "", "mp3_count": 0}
+
+    p = Path(out)
+    mp3_count = len(list(p.glob("*.mp3"))) if p.exists() and p.is_dir() else 0
+    return {"cancelled": False, "path": str(p), "mp3_count": mp3_count}
+
+
+@app.post("/api/open-folder")
+def open_folder(req: FolderRequest) -> Dict[str, Any]:
+    p = Path(req.path).expanduser().resolve()
+    if not p.exists() or not p.is_dir():
+        raise HTTPException(status_code=404, detail="La carpeta no existe.")
+    try:
+        if os.name == "nt":
+            os.startfile(str(p))  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", str(p)])
+        return {"ok": True}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/download")
+def start_download(req: DownloadRequest) -> Dict[str, Any]:
+    job = jobs.create_and_run(
+        "download",
+        lambda j: download_youtube_to_mp3(req.url, req.folder, req.quality, j, skip_duplicates=req.skip_duplicates),
+    )
+    return {"job_id": job.job_id}
+
+
+@app.post("/api/delete-tracks")
+def delete_tracks(req: DeleteTracksRequest) -> Dict[str, Any]:
+    try:
+        return delete_tracks_files(req.folder, req.filenames)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/resolve")
+def start_resolve(req: ResolveRequest) -> Dict[str, Any]:
+    p = Path(req.folder).expanduser()
+    if not p.exists() or not p.is_dir():
+        raise HTTPException(status_code=400, detail=f"La carpeta no existe: {req.folder}")
+    if not list(p.glob("*.mp3")):
+        raise HTTPException(status_code=400, detail="No se encontraron archivos .mp3 en esa carpeta.")
+    job = jobs.create_and_run(
+        "resolve",
+        lambda j: resolve_folder(str(p), req.artist, j),
+    )
+    return {"job_id": job.job_id}
+
+
+@app.post("/api/apply")
+def start_apply(req: ApplyRequest) -> Dict[str, Any]:
+    if not req.tracks:
+        raise HTTPException(status_code=400, detail="No se recibieron canciones para aplicar.")
+    job = jobs.create_and_run(
+        "apply",
+        lambda j: apply_and_verify(req.folder, req.tracks, j),
+    )
+    return {"job_id": job.job_id}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str) -> Dict[str, Any]:
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+    return job.snapshot()
+
+
+@app.get("/api/jobs/{job_id}/events")
+async def job_events(job_id: str) -> StreamingResponse:
+    if not jobs.get(job_id):
+        raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+
+    async def event_generator():
+        async for ev in jobs.stream_events(job_id):
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/search")
+def search_alternatives(q: str = Query(..., min_length=1), artist: str = Query(default="")) -> Dict[str, Any]:
+    results = manual_search(q, artist_hint=artist)
+    return {"query": q, "results": results}
+
+
+@app.get("/api/cover-preview")
+def cover_preview(
+    url: str = Query(default=""),
+    is_yt: bool = Query(default=False),
+    vid: str = Query(default=""),
+    size: int = Query(default=240, ge=64, le=600),
+) -> Response:
+    data = get_cover_bytes(url=url, is_yt=is_yt, vid=vid, size=size)
+    if not data:
+        raise HTTPException(status_code=404, detail="Portada no disponible")
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.post("/api/shutdown")
+def shutdown_server() -> Dict[str, Any]:
+    def _stop() -> None:
+        time.sleep(0.35)
+        if _uvicorn_server is not None:
+            _uvicorn_server.should_exit = True
+        else:
+            os._exit(0)
+
+    threading.Thread(target=_stop, daemon=True).start()
+    return {"ok": True, "message": "Servidor detenido."}
+
+
+def _is_downloadp3_running(host: str, port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=1.0) as r:
+            data = json.loads(r.read().decode("utf-8"))
+            return data.get("app") == "DownloadP3"
+    except Exception:
+        return False
+
+
+def _pick_free_port(host: str, preferred: int) -> int:
+    for port in range(preferred, preferred + 20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            if s.connect_ex((host, port)) != 0:
+                return port
+    return preferred
+
+
+def main() -> None:
+    global _uvicorn_server
+    parser = argparse.ArgumentParser(description="DownloadP3 Local Web App")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--open-browser", action="store_true")
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    should_open = args.open_browser and not args.no_browser
+
+    # Si DownloadP3 ya está abierto en el puerto preferido, solo abrir la pestaña
+    if _is_downloadp3_running(args.host, args.port):
+        url = f"http://{args.host}:{args.port}"
+        print(f"DownloadP3 ya está ejecutándose en {url}")
+        if should_open:
+            webbrowser.open(url)
+        return
+
+    port = _pick_free_port(args.host, args.port)
+    url = f"http://{args.host}:{port}"
+    print(f"\n  DownloadP3 iniciado en: {url}")
+    print("  Cierra esta ventana o usa el botón 'Cerrar servidor' en la web para salir.\n")
+
+    if should_open:
+        def _open_when_ready() -> None:
+            for _ in range(40):
+                if _is_downloadp3_running(args.host, port):
+                    webbrowser.open(url)
+                    return
+                time.sleep(0.15)
+            webbrowser.open(url)
+
+        threading.Thread(target=_open_when_ready, daemon=True).start()
+
+    config = uvicorn.Config(app, host=args.host, port=port, log_level="warning")
+    _uvicorn_server = uvicorn.Server(config)
+    _uvicorn_server.run()
+
+
+if __name__ == "__main__":
+    main()
