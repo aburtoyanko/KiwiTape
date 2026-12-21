@@ -41,7 +41,7 @@ CACHE_DIR = BASE_DIR / "cache" / "covers"
 LOGS_DIR = BASE_DIR / "cache" / "logs"
 
 SESSION = requests.Session()
-SESSION.headers.update({"User-Agent": "DownloadP3-Tagger/1.0"})
+SESSION.headers.update({"User-Agent": "KiwiTape-Tagger/1.1"})
 
 MAX_COVER_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB máx.
 

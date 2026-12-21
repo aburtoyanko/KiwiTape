@@ -1,4 +1,4 @@
-/* DownloadP3 — Interfaz SPA con SSE, edición en línea y modal de alternativas */
+/* KiwiTape — Interfaz SPA con SSE, edición en línea y modal de alternativas */
 
 const state = {
   step: 1,
@@ -18,11 +18,14 @@ const state = {
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-const SESSION_TOKEN = document.querySelector('meta[name="dp3-token"]')?.getAttribute("content") || "";
+const SESSION_TOKEN =
+  document.querySelector('meta[name="kiwitape-token"]')?.getAttribute("content") ||
+  document.querySelector('meta[name="dp3-token"]')?.getAttribute("content") ||
+  "";
 
 function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
-  if (SESSION_TOKEN) headers.set("X-DP3-Token", SESSION_TOKEN);
+  if (SESSION_TOKEN) headers.set("X-KiwiTape-Token", SESSION_TOKEN);
   return fetch(url, { ...options, headers });
 }
 
@@ -1227,7 +1230,7 @@ function bindEvents() {
         document.documentElement.removeAttribute("data-theme");
       }
       try {
-        localStorage.setItem("dp3-theme", nextIsLight ? "light" : "dark");
+        localStorage.setItem("kiwitape-theme", nextIsLight ? "light" : "dark");
       } catch {}
       syncThemeBtn();
     });
@@ -1246,7 +1249,7 @@ function bindEvents() {
       document.body.innerHTML = `
         <div style="display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px;">
           <div>
-            <h2>DownloadP3 detenido correctamente</h2>
+            <h2>KiwiTape detenido correctamente</h2>
             <p style="color:var(--text-muted);">Ya puedes cerrar esta pestaña del navegador.</p>
           </div>
         </div>`;

@@ -1,1 +1,1 @@
-"""Núcleo autocontenido de DownloadP3."""
+"""Núcleo autocontenido de KiwiTape."""

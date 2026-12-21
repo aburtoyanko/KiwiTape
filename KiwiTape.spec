@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec para compilar DownloadP3.exe (modo --onedir portable)."""
+"""PyInstaller spec para compilar KiwiTape.exe (modo --onedir portable)."""
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
@@ -49,7 +49,8 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="DownloadP3",
+    name="KiwiTape",
+    icon="static/icons/kiwitape.ico",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -70,5 +71,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="DownloadP3",
+    name="KiwiTape",
 )

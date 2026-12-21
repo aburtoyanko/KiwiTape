@@ -13,6 +13,7 @@ __pycache__/
 build/
 dist/
 bin/
+KiwiTape-Windows.zip
 DownloadP3-Windows.zip
 
 # Evitar subir MP3 descargados accidentalmente (conservando el sonido de notificación)

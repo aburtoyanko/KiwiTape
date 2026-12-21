@@ -1,4 +1,4 @@
-"""DownloadP3 — Servidor local FastAPI + Uvicorn + SSE."""
+"""KiwiTape — Servidor local FastAPI + Uvicorn + SSE."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ STATIC_DIR = RESOURCE_DIR / "static"
 SESSION_TOKEN = secrets.token_urlsafe(24)
 ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
-app = FastAPI(title="DownloadP3", version="1.0.0")
+app = FastAPI(title="KiwiTape", version="1.1.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
@@ -67,7 +67,12 @@ async def local_security_middleware(request: Request, call_next):
     # 3. Exigir token aleatorio de sesión en todos los endpoints /api/* (salvo /api/health)
     path = request.url.path
     if path.startswith("/api/") and path != "/api/health":
-        provided = request.headers.get("x-dp3-token") or request.query_params.get("token") or ""
+        provided = (
+            request.headers.get("x-kiwitape-token")
+            or request.headers.get("x-dp3-token")
+            or request.query_params.get("token")
+            or ""
+        )
         if not secrets.compare_digest(provided, SESSION_TOKEN):
             return JSONResponse(status_code=401, content={"detail": "Token de sesión inválido o ausente."})
 
@@ -121,9 +126,21 @@ def _default_music_dir() -> str:
 @app.get("/")
 def index() -> HTMLResponse:
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    meta_tag = f'<meta name="dp3-token" content="{SESSION_TOKEN}" />'
+    meta_tag = f'<meta name="kiwitape-token" content="{SESSION_TOKEN}" />'
     html = html.replace("</head>", f"  {meta_tag}\n</head>", 1)
     return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    ico = STATIC_DIR / "icons" / "kiwitape-favicon.ico"
+    if ico.exists():
+        return Response(
+            content=ico.read_bytes(),
+            media_type="image/x-icon",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    return Response(status_code=204)
 
 
 @app.get("/api/health")
@@ -132,8 +149,8 @@ def health() -> Dict[str, Any]:
     ff = find_ffmpeg_dir()
     return {
         "ok": True,
-        "app": "DownloadP3",
-        "version": "1.0.0",
+        "app": "KiwiTape",
+        "version": "1.1.0",
         "ffmpeg_ready": bool(ff),
     }
 
@@ -352,11 +369,11 @@ def shutdown_server() -> Dict[str, Any]:
     return {"ok": True, "message": "Servidor detenido."}
 
 
-def _is_downloadp3_running(host: str, port: int) -> bool:
+def _is_kiwitape_running(host: str, port: int) -> bool:
     try:
         with urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=1.0) as r:
             data = json.loads(r.read().decode("utf-8"))
-            return data.get("app") == "DownloadP3"
+            return data.get("app") == "KiwiTape"
     except Exception:
         return False
 
@@ -372,7 +389,7 @@ def _pick_free_port(host: str, preferred: int) -> int:
 
 def main() -> None:
     global _uvicorn_server
-    parser = argparse.ArgumentParser(description="DownloadP3 Local Web App")
+    parser = argparse.ArgumentParser(description="KiwiTape Local Web App")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open-browser", action="store_true")
@@ -388,23 +405,23 @@ def main() -> None:
     # En modo ejecutable (.exe), abrir el navegador por defecto salvo que se pase --no-browser
     should_open = (args.open_browser or is_frozen()) and not args.no_browser
 
-    # Si DownloadP3 ya está abierto en el puerto preferido, solo abrir la pestaña
-    if _is_downloadp3_running(args.host, args.port):
+    # Si KiwiTape ya está abierto en el puerto preferido, solo abrir la pestaña
+    if _is_kiwitape_running(args.host, args.port):
         url = f"http://{args.host}:{args.port}"
-        print(f"DownloadP3 ya está ejecutándose en {url}")
+        print(f"KiwiTape ya está ejecutándose en {url}")
         if should_open:
             webbrowser.open(url)
         return
 
     port = _pick_free_port(args.host, args.port)
     url = f"http://{args.host}:{port}"
-    print(f"\n  DownloadP3 iniciado en: {url}")
+    print(f"\n  KiwiTape iniciado en: {url}")
     print("  Cierra esta ventana o usa el botón 'Cerrar servidor' en la web para salir.\n")
 
     if should_open:
         def _open_when_ready() -> None:
             for _ in range(40):
-                if _is_downloadp3_running(args.host, port):
+                if _is_kiwitape_running(args.host, port):
                     webbrowser.open(url)
                     return
                 time.sleep(0.15)

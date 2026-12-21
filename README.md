@@ -1,43 +1,53 @@
-# DownloadP3
+<p align="center">
+  <img src="static/icons/kiwitape-app-512.png" alt="KiwiTape" width="112" height="112" />
+</p>
 
-Aplicación web local autocontenida (**FastAPI + Uvicorn + HTML/CSS/JS**) para descargar canciones o playlists de YouTube a MP3, resolver sus **metadatos oficiales** con revisión visual, incrustar **portadas cuadradas 600×600 JPEG** en **ID3v2.3 (UTF-16)** y renombrar limpiamente cada pista a `Título.mp3`, optimizada para **Auxio (Android)** y el **Explorador de Windows**.
+<h1 align="center">KiwiTape</h1>
 
-**No necesitas instalar Python manualmente para usarla en Windows.**
+<p align="center">
+  Aplicación web local autocontenida para descargar y organizar música en MP3 con <strong>metadatos oficiales</strong>, <strong>portadas cuadradas 600×600 JPEG</strong> y etiquetas <strong>ID3v2.3 (UTF-16)</strong> optimizadas para <strong>Auxio (Android)</strong> y el Explorador de Windows.
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/kiwiaburto"><img src="https://img.shields.io/badge/Apoyar_en-Ko--fi-e09132?style=flat-square&logo=ko-fi&logoColor=white" alt="Apoyar en Ko-fi" /></a>
+</p>
+
+> *Anteriormente conocida como `DownloadP3`.* **No necesitas instalar Python manualmente para usarla en Windows.**
 
 ---
 
-## Cómo usar DownloadP3 (sin instalar Python)
+## Cómo usar KiwiTape (sin instalar Python)
 
-### Opción 1 — Ejecutable listo (`DownloadP3.exe`, recomendado para usuarios finales)
-1. Ve a la pestaña **Releases** de este repositorio y descarga **`DownloadP3-Windows.zip`**.
-2. Descomprime el ZIP y haz doble clic en **`DownloadP3.exe`**.
+### Opción 1 — Ejecutable listo (`KiwiTape.exe`, recomendado para usuarios finales)
+1. Ve a la pestaña **Releases** de este repositorio y descarga **`KiwiTape-Windows.zip`**.
+2. Descomprime el ZIP y haz doble clic en **`KiwiTape.exe`**.
    - Ya incluye Python 3.12, todas las librerías y **FFmpeg** integrados.
    - Se abrirá automáticamente en tu navegador (`http://127.0.0.1:8765`).
    - *(Si Windows SmartScreen muestra un aviso porque el `.exe` no tiene firma comercial, pulsa **Más información → Ejecutar de todas formas**).*
 
 ### Opción 2 — Desde el código fuente con auto-instalación portable (`.bat`)
 1. Descarga el ZIP del repositorio (**Code → Download ZIP**) o clónalo.
-2. Haz doble clic en **`Iniciar_DownloadP3.bat`**.
+2. Haz doble clic en **`Iniciar_KiwiTape.bat`**.
    - **Si tu PC no tiene Python:** el lanzador descarga automáticamente `uv` portable en `.tools\`, configura **Python 3.12 portable** en `.venv\` e instala las librerías sin permisos de administrador ni modificar tu sistema.
    - **Si tu PC no tiene FFmpeg:** descarga automáticamente `ffmpeg.exe` y `ffprobe.exe` de forma portable en `bin\`.
    - *(Solo la primera vez tarda ~30–60 s con conexión a internet; los siguientes inicios son instantáneos).*
-3. *(Opcional)* Ejecuta **`Crear_Acceso_Directo.bat`** para crear el acceso directo **`DownloadP3`** en tu Escritorio.
+3. *(Opcional)* Ejecuta **`Crear_Acceso_Directo.bat`** para crear el acceso directo **`KiwiTape`** (con el ícono oficial) en tu Escritorio.
 
 ---
 
 ## Dependencias necesarias (detalle completo)
 
-Todas las dependencias siguientes se instalan **automáticamente** en la Opción 1 (ya vienen dentro del `.exe`) y en la Opción 2 (al abrir `Iniciar_DownloadP3.bat`). Esta tabla documenta exactamente qué necesita el programa para quienes deseen auditarlo o ejecutarlo manualmente:
+Todas las dependencias siguientes se instalan **automáticamente** en la Opción 1 (ya vienen dentro del `.exe`) y en la Opción 2 (al abrir `Iniciar_KiwiTape.bat`). Esta tabla documenta exactamente qué necesita el programa para quienes deseen auditarlo o ejecutarlo manualmente:
 
 ### 1. Dependencias externas del sistema
 | Dependencia | Obligatoria para | Cómo se obtiene |
 | :--- | :--- | :--- |
 | **Windows 10 / 11 (64-bit)** | Entorno de ejecución | Sistema operativo. |
-| **FFmpeg** (`ffmpeg.exe` + `ffprobe.exe`) | **Solo descargar desde YouTube** (convierte el audio descargado a MP3). No se necesita si solo vas a etiquetar carpetas locales. | Automático en `bin\` con `Iniciar_DownloadP3.bat` o incluido en `DownloadP3-Windows.zip`. Manual: `winget install Gyan.FFmpeg`. |
-| **Python 3.10+** *(solo modo desarrollador)* | Ejecutar `main.py` manualmente sin usar `.bat` ni `.exe`. | Automático (Python 3.12 portable vía `uv`) al usar `Iniciar_DownloadP3.bat`. |
+| **FFmpeg** (`ffmpeg.exe` + `ffprobe.exe`) | **Solo descargar desde YouTube** (convierte el audio descargado a MP3). No se necesita si solo vas a etiquetar carpetas locales. | Automático en `bin\` con `Iniciar_KiwiTape.bat` o incluido en `KiwiTape-Windows.zip`. Manual: `winget install Gyan.FFmpeg`. |
+| **Python 3.10+** *(solo modo desarrollador)* | Ejecutar `main.py` manualmente sin usar `.bat` ni `.exe`. | Automático (Python 3.12 portable vía `uv`) al usar `Iniciar_KiwiTape.bat`. |
 
 ### 2. Dependencias de Python (`requirements.txt`)
-| Paquete | Versión mínima | Para qué lo usa DownloadP3 |
+| Paquete | Versión mínima | Para qué lo usa KiwiTape |
 | :--- | :---: | :--- |
 | **`fastapi`** | `>=0.115.0` | Servidor local HTTP, endpoints REST y streaming de progreso en tiempo real (SSE). |
 | **`uvicorn`** | `>=0.23.0` | Motor ASGI ligero que ejecuta el servidor local en `127.0.0.1:8765`. |
@@ -57,13 +67,16 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
 ## Características principales
 
 - **Descarga desde YouTube (`yt-dlp` + `FFmpeg`):**
-  - Playlists completas o canciones individuales con progreso en tiempo real.
+  - Playlists completas, Mixes o canciones individuales con progreso en tiempo real.
+  - **Selector inteligente de Mix / Playlist:** si pegas un enlace de una canción dentro de un Mix o lista, pregunta si quieres descargar solo esa canción o la lista completa.
   - Calidad por defecto **Auto (≥192k · Mejor VBR V0 disponible)** + presets `192 / 256 / 320 kbps`.
   - **Filtro anti-duplicados** integrado para omitir canciones repetidas (Single + Álbum con distinto ID) antes de descargar.
 - **Resolución inteligente de metadatos oficiales (sin API keys):**
   - Cascada **YouTube Music → iTunes Search/Lookup → Deezer**, penalizando *Greatest Hits* y recopilatorios.
+  - **Resolución acotada a la sesión:** al descargar, solo procesa las pistas recién descargadas sin mezclar archivos antiguos de tu carpeta de música.
   - **Modo Discografía oficial** opcional por Artista / OST (con tolerancia a errores tipográficos).
-- **Revisión visual previa (*Dry-Run*):**
+- **Revisión visual previa (*Dry-Run*) con tema oscuro y claro:**
+  - Interfaz 100% offline (fuentes `IBM Plex Sans` y `IBM Plex Mono` incluidas) con modo oscuro (*Consola Analógica*) y modo claro (*Catálogo Discográfico*).
   - Vista previa de portadas, edición en línea y alertas (`Recopilatorio`, `Álbum YouTube`, `Colisión`, `Duración`).
   - Modal **Ver alternativas** con búsqueda manual en vivo en iTunes y Deezer.
   - Botón **Enviar a YouTube** (`Álbum: YouTube` + `Artista del álbum: Various Artists` + miniatura recortada).
@@ -78,9 +91,17 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
 ## Seguridad local
 
 - **Solo escucha en `127.0.0.1`** (inaccesible desde tu red Wi-Fi o internet).
-- **Token aleatorio por sesión (`X-DP3-Token`) + validación estricta de `Host` y `Origin`:** protege todos los endpoints locales contra CSRF y ataques de *DNS Rebinding* desde otras pestañas del navegador.
-- **Lista blanca de YouTube** en `/api/download` (solo `youtube.com`, `youtu.be` y `music.youtube.com`) y **protección anti-SSRF** en `/api/cover-preview` (solo IPs públicas HTTPS/HTTP y límite de 10 MB).
+- **Token aleatorio por sesión (`X-KiwiTape-Token`) + validación estricta de `Host` y `Origin`:** protege todos los endpoints locales contra CSRF y ataques de *DNS Rebinding* desde otras pestañas del navegador.
+- **Lista blanca estricta de YouTube** en `/api/download` (solo `youtube.com`, `youtu.be` y `music.youtube.com` con video o lista válida) y **protección anti-SSRF** en `/api/cover-preview` (solo IPs públicas HTTPS/HTTP y límite de 10 MB).
 - **Sin credenciales ni cookies:** las consultas se hacen de forma anónima y los archivos eliminados en revisión se envían a la **Papelera de Reciclaje de Windows**.
+
+---
+
+## Apoya el proyecto
+
+KiwiTape es software libre y gratuito. Si te ahorra horas organizando tu biblioteca de música offline, puedes invitarme un café en Ko-fi:
+
+[![Apoyar en Ko-fi](https://img.shields.io/badge/Invitar_un_café_en-Ko--fi-e09132?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/kiwiaburto)
 
 ---
 
@@ -92,34 +113,36 @@ py -m pip install -r requirements.txt
 py main.py --open-browser
 ```
 
-### Publicar una nueva versión con `DownloadP3.exe` automáticamente (GitHub Actions)
-El repositorio incluye `DownloadP3.spec` y el workflow `.github/workflows/build-release.yml`. Para generar y publicar automáticamente **`DownloadP3-Windows.zip`** (con `DownloadP3.exe` + `ffmpeg.exe` + `ffprobe.exe` probados en Windows):
-- Crea un tag con formato `v*` (por ejemplo `v1.0.0`) desde GitHub (**Releases → Draft a new release → Choose a tag: `v1.0.0` → Publish**) o ejecuta manualmente **Actions → Build Windows Release → Run workflow**.
+### Publicar una nueva versión con `KiwiTape.exe` automáticamente (GitHub Actions)
+El repositorio incluye `KiwiTape.spec` y el workflow `.github/workflows/build-release.yml`. Para generar y publicar automáticamente **`KiwiTape-Windows.zip`** (con `KiwiTape.exe` + `ffmpeg.exe` + `ffprobe.exe` probados en Windows):
+- Crea un tag con formato `v*` (por ejemplo `v1.1.0`) desde GitHub (**Releases → Draft a new release → Choose a tag: `v1.1.0` → Publish**) o ejecuta manualmente **Actions → Build Windows Release → Run workflow**.
 
 ---
 
 ## Estructura del proyecto
 
 ```text
-DownloadP3/
-├── Iniciar_DownloadP3.bat             # Lanzador doble clic (auto-descarga Python portable + FFmpeg si faltan)
-├── Crear_Acceso_Directo.bat           # Crea acceso directo en el Escritorio de cualquier PC Windows
-├── DownloadP3.spec                    # Configuración PyInstaller para compilar DownloadP3.exe
+KiwiTape/
+├── Iniciar_KiwiTape.bat               # Lanzador doble clic (auto-descarga Python portable + FFmpeg si faltan)
+├── Crear_Acceso_Directo.bat           # Crea acceso directo con ícono KiwiTape en el Escritorio de Windows
+├── KiwiTape.spec                      # Configuración PyInstaller para compilar KiwiTape.exe
 ├── main.py                            # Servidor FastAPI + Uvicorn + SSE + selector nativo de carpetas
 ├── requirements.txt                   # Dependencias Python documentadas
 ├── scripts/
 │   └── bootstrap.ps1                  # Bootstrap portable (uv + Python 3.12 + FFmpeg sin permisos admin)
 ├── .github/workflows/
-│   └── build-release.yml              # Compilación automática de DownloadP3-Windows.zip en GitHub Releases
+│   └── build-release.yml              # Compilación automática de KiwiTape-Windows.zip en GitHub Releases
 ├── core/
 │   ├── paths.py                       # Resolución de rutas compatible con script .py y ejecutable .exe
-│   ├── downloader.py                  # Descarga YouTube -> MP3 (yt-dlp + FFmpeg + anti-duplicados)
+│   ├── downloader.py                  # Descarga YouTube -> MP3 (yt-dlp + FFmpeg + anti-duplicados + Mix)
 │   ├── metadata.py                    # Resolución YTMusic + iTunes + Deezer + alternativas + alertas
 │   ├── tagger.py                      # Portadas 600x600, ID3v2.3 UTF-16, borrado a Papelera y verificación
 │   └── jobs.py                        # Cola de tareas asíncronas con streaming SSE
 └── static/
     ├── index.html                     # Interfaz SPA de 3 pasos
-    ├── styles.css                     # Estilos oscuros modernos
+    ├── styles.css                     # Sistema de diseño (Consola Analógica / Catálogo Discográfico)
     ├── app.js                         # Lógica frontend, SSE y edición interactiva
+    ├── fonts/                         # Fuentes locales IBM Plex Sans y IBM Plex Mono (.woff2)
+    ├── icons/                         # Íconos oficiales de KiwiTape (.ico y .png)
     └── notify.mp3                     # Sonido de notificación al finalizar etapas
 ```

@@ -62,7 +62,7 @@ COMPILATION_KEYWORDS = [
 ]
 
 SESSION = requests.Session()
-SESSION.headers.update({"User-Agent": "DownloadP3/1.0"})
+SESSION.headers.update({"User-Agent": "KiwiTape/1.1"})
 
 
 def nfc(s: str) -> str:

@@ -148,7 +148,7 @@ def download_youtube_to_mp3(
     if not ffmpeg_dir:
         raise RuntimeError(
             "No se encontró FFmpeg en este PC. Instálalo con 'winget install Gyan.FFmpeg' "
-            "o coloca ffmpeg.exe y ffprobe.exe dentro de la carpeta 'bin' de DownloadP3."
+            "o coloca ffmpeg.exe y ffprobe.exe dentro de la carpeta 'bin' de KiwiTape."
         )
 
     out_dir = Path(dest_folder).expanduser().resolve()

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DownloadP3 — Sistema de Diseño (v1.0.2)
+   KiwiTape — Sistema de Diseño (v1.1.0)
    Tema Oscuro (defecto): "Consola Analógica / Hi-Fi"
    Tema Claro ([data-theme="light"]): "Catálogo Discográfico / Papel Técnico"
    ========================================================================== */
@@ -271,19 +271,25 @@ code {
 }
 
 .brand-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
-  display: grid;
-  place-items: center;
-  color: var(--text);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 2px 2px 0;
+  overflow: hidden;
   flex-shrink: 0;
 }
 
-.brand-icon .brand-spindle {
-  fill: var(--signal);
+.brand-logo {
+  display: block;
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  user-select: none;
 }
 
 .brand h1 {
@@ -1706,6 +1712,48 @@ select option {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+
+/* Botón discreto de apoyo Ko-fi (integrado en la paleta del sistema) */
+.btn-kofi {
+  text-decoration: none;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+}
+
+.btn-kofi svg {
+  color: var(--signal);
+  flex-shrink: 0;
+}
+
+.btn-kofi:hover {
+  background: var(--signal-soft);
+  border-color: var(--signal-border);
+  color: var(--text);
+}
+
+.result-support {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.result-support a {
+  color: var(--signal);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.result-support a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ==================== RESPONSIVE & REDUCED MOTION ==================== */

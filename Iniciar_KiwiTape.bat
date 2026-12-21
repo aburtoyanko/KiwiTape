@@ -5,7 +5,7 @@ set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 
 cd /d "%~dp0"
-title DownloadP3 - Servidor Local
+title KiwiTape - Servidor Local
 
 set "PY_CMD="
 set "NEED_PYTHON=0"
@@ -65,7 +65,7 @@ goto :launch
 set "BS_ARGS="
 if "%NEED_PYTHON%"=="1" set "BS_ARGS=%BS_ARGS% -NeedPython"
 if "%NEED_FFMPEG%"=="1" set "BS_ARGS=%BS_ARGS% -NeedFFmpeg"
-echo [DownloadP3] Configurando entorno portable automaticamente (solo la primera vez)...
+echo [KiwiTape] Configurando entorno portable automaticamente (solo la primera vez)...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\bootstrap.ps1" %BS_ARGS%
 if errorlevel 1 (
     echo.
@@ -87,7 +87,7 @@ if not defined PY_CMD (
 "%PY_CMD%" "%~dp0main.py" --open-browser %*
 if errorlevel 1 (
     echo.
-    echo [DownloadP3] El servidor finalizo con un error.
+    echo [KiwiTape] El servidor finalizo con un error.
     pause
 )
 endlocal
