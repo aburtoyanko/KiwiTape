@@ -416,17 +416,22 @@ def resolve_folder(
     artist_hint: str,
     job: JobState,
     filenames: Optional[List[str]] = None,
+    track_hints: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     folder = Path(folder_path).expanduser().resolve()
     if not folder.exists() or not folder.is_dir():
         raise ValueError(f"La carpeta no existe: {folder}")
 
     if filenames is not None:
-        wanted = {Path(name).name.lower() for name in filenames if (name or "").strip()}
-        mp3s = [
-            p for p in sorted(folder.glob("*.mp3"), key=lambda p: p.name.lower())
-            if p.name.lower() in wanted
-        ]
+        # Preservar el orden exacto de la playlist / sesión de descarga
+        by_lower = {p.name.lower(): p for p in folder.glob("*.mp3")}
+        mp3s: List[Path] = []
+        seen_lower = set()
+        for name in filenames:
+            clean_key = Path(name).name.lower() if (name or "").strip() else ""
+            if clean_key and clean_key not in seen_lower and clean_key in by_lower:
+                seen_lower.add(clean_key)
+                mp3s.append(by_lower[clean_key])
         if not mp3s:
             raise ValueError("No se encontraron en la carpeta los archivos .mp3 descargados en esta sesión.")
     else:
@@ -435,6 +440,7 @@ def resolve_folder(
             raise ValueError("No se encontraron archivos .mp3 en la carpeta seleccionada.")
 
     artist_hint = (artist_hint or "").strip()
+    hints_map = track_hints or {}
     discog = fetch_artist_discography(artist_hint, job=job) if artist_hint else []
     ytm = YTMusic()
 
@@ -443,6 +449,7 @@ def resolve_folder(
     base_pct = 10.0 if discog else 2.0
 
     for idx, mp3 in enumerate(mp3s, 1):
+        job.check_cancelled()
         m = YT_ID_RE.search(mp3.stem)
         vid = m.group(1) if m else ""
         try:
@@ -451,6 +458,15 @@ def resolve_folder(
             local_dur = 0.0
 
         cleaned = clean_stem(mp3.stem)
+        hint = hints_map.get(vid) or hints_map.get(mp3.name.lower()) or {}
+        hint_title = nfc(str(hint.get("title") or ""))
+        hint_artist = nfc(str(hint.get("artist") or ""))
+        hint_album = nfc(str(hint.get("album") or ""))
+        if hint_title and hint_artist:
+            cleaned = f"{hint_artist} - {hint_title}"
+        elif hint_title:
+            cleaned = hint_title
+
         yt = fetch_yt_info(ytm, vid)
 
         all_cands: List[Dict[str, Any]] = []
@@ -466,18 +482,23 @@ def resolve_folder(
 
         # Si no hay match excelente en discografía, busca en iTunes + Deezer
         if best_s < 88.0:
-            q = f"{artist_hint} {cleaned}" if (artist_hint and norm(artist_hint) not in norm(cleaned)) else cleaned
-            if yt.get("yt_type") in ("MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV") and yt.get("yt_author"):
-                q = f"{yt['yt_author']} {clean_stem(yt['yt_title'])}"
+            if hint_title and hint_artist:
+                q = f"{hint_artist} {hint_title}"
+            else:
+                q = f"{artist_hint} {cleaned}" if (artist_hint and norm(artist_hint) not in norm(cleaned)) else cleaned
+                if yt.get("yt_type") in ("MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV") and yt.get("yt_author"):
+                    q = f"{yt['yt_author']} {clean_stem(yt['yt_title'])}"
 
             api_cands = search_itunes(q, country="US", limit=10, delay=0.75) + search_deezer(q, limit=8, delay=0.15)
             all_cands.extend(api_cands)
 
-        scored_all = sorted(
-            [(score_candidate(c, cleaned, yt, local_dur), c) for c in all_cands],
-            key=lambda x: x[0],
-            reverse=True,
-        )
+        scored_all = []
+        for c in all_cands:
+            sc = score_candidate(c, cleaned, yt, local_dur)
+            if hint_album and norm(hint_album) == norm(c.get("album", "")):
+                sc = round(sc + 6.0, 2)
+            scored_all.append((sc, c))
+        scored_all.sort(key=lambda x: x[0], reverse=True)
 
         alternatives = _dedup_alternatives(scored_all, limit=6)
         best_s = scored_all[0][0] if scored_all else 0.0

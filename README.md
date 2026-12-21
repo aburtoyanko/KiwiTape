@@ -5,7 +5,7 @@
 <h1 align="center">KiwiTape</h1>
 
 <p align="center">
-  Aplicación web local autocontenida para descargar y organizar música en MP3 con <strong>metadatos oficiales</strong>, <strong>portadas cuadradas 600×600 JPEG</strong> y etiquetas <strong>ID3v2.3 (UTF-16)</strong> optimizadas para <strong>Auxio (Android)</strong> y el Explorador de Windows.
+  Aplicación de escritorio local y autocontenida para Windows para descargar y organizar música en MP3 (YouTube, Spotify y carpetas locales) con <strong>metadatos oficiales</strong>, <strong>playlists <code>.m3u8</code></strong>, <strong>portadas cuadradas 600×600 JPEG</strong> y etiquetas <strong>ID3v2.3 (UTF-16)</strong> optimizadas para <strong>Auxio (Android)</strong> y el Explorador de Windows.
 </p>
 
 <p align="center">
@@ -32,8 +32,9 @@
 ### Opción 1 — Ejecutable listo (`KiwiTape.exe`, recomendado para usuarios finales)
 1. Ve a la pestaña **Releases** de este repositorio y descarga **`KiwiTape-Windows.zip`**.
 2. Descomprime el ZIP y haz doble clic en **`KiwiTape.exe`**.
-   - Ya incluye Python 3.12, todas las librerías y **FFmpeg** integrados.
-   - Se abrirá automáticamente en tu navegador (`http://127.0.0.1:8765`).
+   - Ya incluye Python 3.12, todas las librerías, **FFmpeg** y **Deno** integrados.
+   - Se abre directamente en su **propia ventana de escritorio nativa** (sin ventana negra de CMD) y al cerrarla el servidor local se detiene automáticamente.
+   - *(Si prefieres abrirlo en tu navegador habitual, puedes ejecutar `KiwiTape.exe --browser`).*
    - *(Si Windows SmartScreen muestra un aviso porque el `.exe` no tiene firma comercial, pulsa **Más información → Ejecutar de todas formas**).*
 
 ### Opción 2 — Desde el código fuente con auto-instalación portable (`.bat`)
@@ -62,12 +63,13 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
 | :--- | :---: | :--- |
 | **`fastapi`** | `>=0.115.0` | Servidor local HTTP, endpoints REST y streaming de progreso en tiempo real (SSE). |
 | **`uvicorn`** | `>=0.23.0` | Motor ASGI ligero que ejecuta el servidor local en `127.0.0.1:8765`. |
-| **`yt-dlp`** | `>=2025.1.1` | Descarga de canciones/playlists de YouTube y filtrado previo de duplicados. |
+| **`yt-dlp[default]`** | `>=2026.12.12` | Descarga de canciones/playlists de YouTube (incluye `yt-dlp-ejs` para retos JS) y filtrado previo de duplicados. |
 | **`mutagen`** | `>=1.47.0` | Lectura de duración exacta y escritura de etiquetas **ID3v2.3 (UTF-16)** sin recodificar el audio. |
 | **`pillow`** | `>=10.0.0` | Recorte automático de barras negras en miniaturas de YouTube y normalización de portadas a **600×600 JPEG**. |
-| **`requests`** | `>=2.31.0` | Consultas HTTP a **iTunes Search/Lookup API**, **Deezer API** y descarga de portadas (sin API keys). |
-| **`rapidfuzz`** | `>=3.9.0` | Comparación difusa de títulos, artistas y detección tolerante a errores tipográficos en Modo Discografía. |
-| **`ytmusicapi`** | `>=1.8.0` | Identificación oficial de pistas a partir del ID `[XXXXXXXXXXX]` de YouTube. |
+| **`requests`** | `>=2.31.0` | Consultas HTTP a **iTunes Search/Lookup API**, **Deezer API**, vista pública de **Spotify** y descarga de portadas (sin API keys). |
+| **`rapidfuzz`** | `>=3.9.0` | Comparación difusa de títulos, artistas, emparejamiento Spotify → YouTube y Modo Discografía. |
+| **`ytmusicapi`** | `>=1.8.0` | Identificación oficial de pistas y búsqueda de equivalentes en YouTube Music para listas de Spotify. |
+| **`pywebview`** | `>=5.3` | Ventana de escritorio nativa en Windows (Microsoft Edge WebView2) sin abrir ventana de CMD. |
 
 ### 3. Módulos estándar incluidos con Python (sin instalación adicional)
 - **`tkinter`**: diálogo nativo de Windows para seleccionar carpetas (*Explorar...*).
@@ -77,11 +79,18 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
 
 ## Características principales
 
-- **Descarga desde YouTube (`yt-dlp` + `FFmpeg`):**
+- **Interfaz de escritorio nativa en Windows (sin ventana de CMD):**
+  - Se ejecuta en su propia ventana (Microsoft Edge WebView2) con ícono KiwiTape y cierre automático del servidor al salir. Incluye fallback automático al navegador y flags `--browser` / `--headless`.
+- **Descarga desde YouTube (`yt-dlp` + `FFmpeg` + `Deno`):**
   - Playlists completas, Mixes o canciones individuales con progreso en tiempo real.
   - **Selector inteligente de Mix / Playlist:** si pegas un enlace de una canción dentro de un Mix o lista, pregunta si quieres descargar solo esa canción o la lista completa.
   - Calidad por defecto **Auto (≥192k · Mejor VBR V0 disponible)** + presets `192 / 256 / 320 kbps`.
   - **Filtro anti-duplicados** integrado para omitir canciones repetidas (Single + Álbum con distinto ID) antes de descargar.
+- **Compatibilidad con Spotify (sin API keys ni login):**
+  - Pega enlaces públicos de **playlists** (hasta **100 canciones** por límite público de Spotify), **álbumes** o **canciones**.
+  - **Emparejamiento previo en YouTube Music:** busca automáticamente el equivalente de cada pista validando título, artista y duración, y te permite revisar, elegir alternativas o pegar un enlace manual de YouTube *antes* de iniciar la descarga.
+- **Organización de playlists con subcarpeta y archivo `.m3u8`:**
+  - Opción configurable para crear una subcarpeta con el nombre de la playlist y generar un archivo `.m3u8` (UTF-8 sin BOM, rutas relativas limpias) junto a los MP3 ya renombrados en el orden original de la lista.
 - **Resolución inteligente de metadatos oficiales (sin API keys):**
   - Cascada **YouTube Music → iTunes Search/Lookup → Deezer**, penalizando *Greatest Hits* y recopilatorios.
   - **Resolución acotada a la sesión:** al descargar, solo procesa las pistas recién descargadas sin mezclar archivos antiguos de tu carpeta de música.
@@ -103,7 +112,7 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
 
 - **Solo escucha en `127.0.0.1`** (inaccesible desde tu red Wi-Fi o internet).
 - **Token aleatorio por sesión (`X-KiwiTape-Token`) + validación estricta de `Host` y `Origin`:** protege todos los endpoints locales contra CSRF y ataques de *DNS Rebinding* desde otras pestañas del navegador.
-- **Lista blanca estricta de YouTube** en `/api/download` (solo `youtube.com`, `youtu.be` y `music.youtube.com` con video o lista válida) y **protección anti-SSRF** en `/api/cover-preview` (solo IPs públicas HTTPS/HTTP y límite de 10 MB).
+- **Lista blanca estricta de YouTube y Spotify** en `/api/download` y `/api/spotify/match`, validación de IDs de video en `/api/download-batch`, lista blanca de enlaces externos en `/api/open-external`, y **protección anti-SSRF** en `/api/cover-preview` (solo IPs públicas HTTPS/HTTP y límite de 10 MB).
 - **Sin credenciales ni cookies:** las consultas se hacen de forma anónima y los archivos eliminados en revisión se envían a la **Papelera de Reciclaje de Windows**.
 
 ---
@@ -121,8 +130,9 @@ KiwiTape es software libre y gratuito. Si te ahorra horas organizando tu bibliot
 ### Ejecución manual (si ya tienes Python y FFmpeg)
 ```powershell
 py -m pip install -r requirements.txt
-py main.py --open-browser
+py main.py
 ```
+*(Usa `py main.py --browser` para abrirlo en tu navegador o `py main.py --headless` para modo servidor puro).*
 
 ### Publicar una nueva versión con `KiwiTape.exe` automáticamente (GitHub Actions)
 El repositorio incluye `KiwiTape.spec` y el workflow `.github/workflows/build-release.yml`. Para generar y publicar automáticamente **`KiwiTape-Windows.zip`** (con `KiwiTape.exe` + `ffmpeg.exe` + `ffprobe.exe` probados en Windows):
@@ -151,9 +161,10 @@ KiwiTape/
 │   └── build-release.yml              # Compilación automática de KiwiTape-Windows.zip en GitHub Releases
 ├── core/
 │   ├── paths.py                       # Resolución de rutas compatible con script .py y ejecutable .exe
-│   ├── downloader.py                  # Descarga YouTube -> MP3 (yt-dlp + FFmpeg + anti-duplicados + Mix)
+│   ├── downloader.py                  # Descarga YouTube -> MP3, lotes Spotify, subcarpetas y anti-duplicados
+│   ├── spotify.py                     # Extractor público de Spotify (hasta 100 pistas) y match en YouTube Music
 │   ├── metadata.py                    # Resolución YTMusic + iTunes + Deezer + alternativas + alertas
-│   ├── tagger.py                      # Portadas 600x600, ID3v2.3 UTF-16, borrado a Papelera y verificación
+│   ├── tagger.py                      # Portadas 600x600, ID3v2.3 UTF-16, playlists .m3u8, Papelera y verificación
 │   └── jobs.py                        # Cola de tareas asíncronas con streaming SSE
 └── static/
     ├── index.html                     # Interfaz SPA de 3 pasos

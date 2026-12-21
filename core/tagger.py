@@ -12,7 +12,7 @@ import json
 import os
 import socket
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import requests
@@ -226,7 +226,68 @@ def _write_id3v23(mp3_path: Path, track: Dict[str, Any], cover_bytes: Optional[b
     tags.save(mp3_path, v2_version=3)
 
 
-def apply_and_verify(folder_path: str, tracks: List[Dict[str, Any]], job: JobState) -> Dict[str, Any]:
+def write_m3u8_playlist(
+    folder: Path,
+    playlist_name: str,
+    entries: List[Dict[str, Any]],
+) -> Tuple[Optional[Path], int]:
+    """
+    Genera un archivo .m3u8 estándar en UTF-8 sin BOM con rutas relativas planas
+    (sin C:\\... ni percent-encoding %20) para máxima compatibilidad en Android/Auxio y PC.
+    """
+    raw_name = (playlist_name or "").strip()
+    if raw_name.lower().endswith(".m3u8"):
+        raw_name = raw_name[:-5].strip()
+    elif raw_name.lower().endswith(".m3u"):
+        raw_name = raw_name[:-4].strip()
+
+    display_name = nfc(raw_name or folder.name or "Playlist")
+    safe_stem = sanitize_filename(display_name)
+    m3u8_path = folder / f"{safe_stem}.m3u8"
+
+    lines: List[str] = ["#EXTM3U", f"#PLAYLIST:{display_name}"]
+    count = 0
+    seen_files = set()
+
+    for item in entries:
+        fname = Path(str(item.get("filename") or "")).name
+        if not fname or fname.lower() in seen_files:
+            continue
+        target = folder / fname
+        if not target.exists():
+            continue
+        seen_files.add(fname.lower())
+
+        dur_val = float(item.get("duration") or 0)
+        if dur_val <= 0:
+            try:
+                dur_val = float(MP3(target).info.length)
+            except Exception:
+                dur_val = 0.0
+        dur_int = max(0, int(round(dur_val))) if dur_val > 0 else -1
+
+        artist = nfc(str(item.get("artist") or "")).replace("\r", " ").replace("\n", " ")
+        title = nfc(str(item.get("title") or Path(fname).stem)).replace("\r", " ").replace("\n", " ")
+        extinf_label = f"{artist} - {title}" if artist else title
+
+        lines.append(f"#EXTINF:{dur_int},{extinf_label}")
+        lines.append(fname)
+        count += 1
+
+    if count == 0:
+        return None, 0
+
+    m3u8_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return m3u8_path, count
+
+
+def apply_and_verify(
+    folder_path: str,
+    tracks: List[Dict[str, Any]],
+    job: JobState,
+    generate_m3u8: bool = False,
+    playlist_name: str = "",
+) -> Dict[str, Any]:
     folder = Path(folder_path).expanduser().resolve()
     if not folder.exists() or not folder.is_dir():
         raise ValueError(f"La carpeta no existe: {folder}")
@@ -381,6 +442,22 @@ def apply_and_verify(folder_path: str, tracks: List[Dict[str, Any]], job: JobSta
                 },
             )
 
+    m3u8_file = ""
+    m3u8_count = 0
+    if generate_m3u8:
+        m3u8_entries = [
+            {
+                "filename": item["proposed_filename"],
+                "title": item["title"],
+                "artist": item["artist"],
+                "duration": item.get("local_duration") or 0,
+            }
+            for item in prepared
+        ]
+        m3u8_path, m3u8_count = write_m3u8_playlist(folder, playlist_name or folder.name, m3u8_entries)
+        if m3u8_path:
+            m3u8_file = m3u8_path.name
+
     return {
         "folder": str(folder),
         "total": total,
@@ -392,6 +469,8 @@ def apply_and_verify(folder_path: str, tracks: List[Dict[str, Any]], job: JobSta
             key=lambda x: (-x["count"], x["album"].lower()),
         ),
         "log_file": str(log_file),
+        "m3u8_file": m3u8_file,
+        "m3u8_count": m3u8_count,
     }
 
 

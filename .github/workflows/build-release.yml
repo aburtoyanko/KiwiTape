@@ -61,7 +61,7 @@ jobs:
       - name: Smoke-test KiwiTape.exe (/api/health)
         shell: pwsh
         run: |
-          $proc = Start-Process -FilePath "dist\KiwiTape\KiwiTape.exe" -ArgumentList "--no-browser" -PassThru
+          $proc = Start-Process -FilePath "dist\KiwiTape\KiwiTape.exe" -ArgumentList "--headless" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 40; $i++) {
             try {

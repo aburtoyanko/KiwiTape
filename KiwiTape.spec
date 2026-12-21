@@ -1,15 +1,28 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec para compilar KiwiTape.exe (modo --onedir portable)."""
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 block_cipher = None
+
+wv_datas, wv_bins, wv_hidden = collect_all("webview")
+pn_datas, pn_bins, pn_hidden = collect_all("pythonnet")
+cl_datas, cl_bins, cl_hidden = collect_all("clr_loader")
 
 datas = [
     ("static", "static"),
     *collect_data_files("ytmusicapi"),
     *collect_data_files("yt_dlp_ejs"),
     *collect_data_files("certifi"),
+    *wv_datas,
+    *pn_datas,
+    *cl_datas,
+]
+
+binaries = [
+    *wv_bins,
+    *pn_bins,
+    *cl_bins,
 ]
 
 hiddenimports = [
@@ -26,12 +39,15 @@ hiddenimports = [
     "rapidfuzz",
     "tkinter",
     "tkinter.filedialog",
+    *wv_hidden,
+    *pn_hidden,
+    *cl_hidden,
 ]
 
 a = Analysis(
     ["main.py"],
     pathex=[],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -53,11 +69,12 @@ exe = EXE(
     exclude_binaries=True,
     name="KiwiTape",
     icon="static/icons/kiwitape.ico",
+    version="version_info.txt",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

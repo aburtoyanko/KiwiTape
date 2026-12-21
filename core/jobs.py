@@ -12,11 +12,15 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 
+class JobCancelledError(Exception):
+    """Excepción controlada cuando el usuario cancela o reinicia una tarea activa."""
+
+
 @dataclass
 class JobState:
     job_id: str
     kind: str
-    status: str = "queued"  # queued | running | done | error
+    status: str = "queued"  # queued | running | done | error | cancelled
     progress: float = 0.0
     current: int = 0
     total: int = 0
@@ -28,6 +32,17 @@ class JobState:
     events_history: List[Dict[str, Any]] = field(default_factory=list)
     subscribers: List[queue.Queue] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self.cancel_event.is_set()
+
+    def check_cancelled(self) -> None:
+        if self.cancel_event.is_set():
+            raise JobCancelledError("Operación cancelada por el usuario.")
 
     def emit(self, event_type: str, payload: Dict[str, Any]) -> None:
         event = {"type": event_type, "timestamp": time.time(), **payload}
@@ -89,13 +104,22 @@ class JobManager:
             job.status = "running"
             job.emit("status", {"status": "running", "message": "Iniciando...", "progress": 0})
             try:
+                job.check_cancelled()
                 res = fn(job)
+                if job.is_cancelled():
+                    raise JobCancelledError("Operación cancelada por el usuario.")
                 with job.lock:
                     job.result = res
                     job.status = "done"
                     job.progress = 100.0
                     job.finished_at = time.time()
                 job.emit("complete", {"status": "done", "progress": 100.0, "result": res, "message": "Completado"})
+            except JobCancelledError as exc:
+                with job.lock:
+                    job.error = str(exc)
+                    job.status = "cancelled"
+                    job.finished_at = time.time()
+                job.emit("cancelled", {"status": "cancelled", "message": str(exc)})
             except Exception as exc:
                 with job.lock:
                     job.error = str(exc)
@@ -110,6 +134,28 @@ class JobManager:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def cancel_job(self, job_id: str) -> bool:
+        job = self.get(job_id)
+        if not job:
+            return False
+        job.cancel()
+        if job.status in ("queued", "running"):
+            job.emit("cancelled", {"status": "cancelled", "message": "Operación cancelada por el usuario."})
+        return True
+
+    def reset_all(self) -> int:
+        """Cancela todos los trabajos activos y limpia el historial en memoria."""
+        cancelled_count = 0
+        with self._lock:
+            current_jobs = list(self._jobs.values())
+            for j in current_jobs:
+                if j.status in ("queued", "running"):
+                    j.cancel()
+                    cancelled_count += 1
+                    j.emit("cancelled", {"status": "cancelled", "message": "Sesión reiniciada por el usuario."})
+            self._jobs.clear()
+        return cancelled_count
+
     async def stream_events(self, job_id: str):
         job = self.get(job_id)
         if not job:
@@ -119,19 +165,20 @@ class JobManager:
         sub_q: queue.Queue = queue.Queue()
         with job.lock:
             history = list(job.events_history)
-            already_done = job.status in ("done", "error")
+            already_done = job.status in ("done", "error", "cancelled")
             if not already_done:
                 job.subscribers.append(sub_q)
 
         try:
             for ev in history:
                 yield ev
-                if ev.get("type") in ("complete", "error"):
+                if ev.get("type") in ("complete", "error", "cancelled"):
                     return
 
             if already_done:
                 snap = job.snapshot()
-                yield {"type": "complete" if job.status == "done" else "error", **snap}
+                ev_type = "complete" if job.status == "done" else ("cancelled" if job.status == "cancelled" else "error")
+                yield {"type": ev_type, **snap}
                 return
 
             loop = asyncio.get_running_loop()
@@ -139,13 +186,14 @@ class JobManager:
                 try:
                     ev = await loop.run_in_executor(None, sub_q.get, True, 15.0)
                     yield ev
-                    if ev.get("type") in ("complete", "error"):
+                    if ev.get("type") in ("complete", "error", "cancelled"):
                         break
                 except queue.Empty:
                     yield {"type": "ping", "progress": job.progress, "message": job.message}
-                    if job.status in ("done", "error"):
+                    if job.status in ("done", "error", "cancelled"):
                         snap = job.snapshot()
-                        yield {"type": "complete" if job.status == "done" else "error", **snap}
+                        ev_type = "complete" if job.status == "done" else ("cancelled" if job.status == "cancelled" else "error")
+                        yield {"type": ev_type, **snap}
                         break
         finally:
             with job.lock:

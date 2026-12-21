@@ -4,12 +4,18 @@ const state = {
   step: 1,
   folder: "",
   artistHint: "",
+  playlistTitle: "",
+  isPlaylist: false,
+  generateM3u8: false,
+  trackHints: null,
   tracks: [],
   filter: "all",
   search: "",
   activeAltIdx: null,
   activeCoverIdx: null,
   pendingDownloadChoice: null,
+  spotifyMatch: null,
+  spotifyFilter: "",
   activeEventSource: null,
   busy: false,
   ffmpegReady: true,
@@ -22,6 +28,14 @@ const SESSION_TOKEN =
   document.querySelector('meta[name="kiwitape-token"]')?.getAttribute("content") ||
   document.querySelector('meta[name="dp3-token"]')?.getAttribute("content") ||
   "";
+
+const IS_DESKTOP_MODE =
+  new URLSearchParams(window.location.search).get("mode") === "desktop" ||
+  Boolean(window.pywebview);
+
+if (IS_DESKTOP_MODE) {
+  document.documentElement.classList.add("desktop-mode");
+}
 
 function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -164,6 +178,7 @@ function setBusy(flag) {
   state.busy = flag;
   $("#btn-yt-download-resolve").disabled = flag;
   $("#btn-yt-download-only").disabled = flag;
+  if ($("#btn-sp-match")) $("#btn-sp-match").disabled = flag;
   $("#btn-local-resolve").disabled = flag;
 }
 
@@ -190,6 +205,11 @@ function streamJob(jobId, handlers) {
     if (ev.type === "complete") {
       closeEventSource();
       handlers.onComplete?.(ev.result, ev);
+      return;
+    }
+    if (ev.type === "cancelled") {
+      closeEventSource();
+      handlers.onCancelled?.(ev.message || "Operación cancelada.");
       return;
     }
     if (ev.type === "error") {
@@ -224,6 +244,9 @@ async function initHealth() {
     }
     if (!$("#yt-folder").value && data.default_folder) {
       $("#yt-folder").value = data.default_folder;
+    }
+    if ($("#sp-folder") && !$("#sp-folder").value && data.default_folder) {
+      $("#sp-folder").value = data.default_folder;
     }
   } catch {
     $("#ffmpeg-badge").textContent = "Sin conexión";
@@ -384,6 +407,53 @@ function showStep1Progress(title, msg) {
   $("#progress-pct").textContent = "0%";
   $("#progress-bar-fill").style.width = "0%";
   $("#progress-log").innerHTML = "";
+  const resetBtn = $("#btn-reset-progress");
+  if (resetBtn) {
+    resetBtn.textContent = "Cancelar / Limpiar";
+    resetBtn.className = "btn btn-ghost btn-sm";
+  }
+}
+
+function markProgressResetNeeded() {
+  const resetBtn = $("#btn-reset-progress");
+  if (resetBtn) {
+    resetBtn.textContent = "Limpiar e intentar otro enlace";
+    resetBtn.className = "btn btn-secondary btn-sm";
+  }
+}
+
+async function resetStep1Session() {
+  closeEventSource();
+  try {
+    await apiFetch("/api/jobs/reset", { method: "POST" });
+  } catch {
+    // Continuar con la limpieza local aunque el backend no responda
+  }
+  state.busy = false;
+  setBusy(false);
+  state.spotifyMatch = null;
+  state.spotifyFilter = "";
+  state.pendingDownloadChoice = null;
+  state.trackHints = null;
+  state.playlistTitle = "";
+  state.isPlaylist = false;
+  closePlaylistChoiceModal();
+  closeSpotifyMatchModal();
+  hideStep1Progress();
+  $("#progress-log").innerHTML = "";
+  $("#progress-pct").textContent = "0%";
+  $("#progress-bar-fill").style.width = "0%";
+
+  // Enfocar el campo de URL activo para pegar otro enlace de inmediato
+  const activeTab = $(".tab-btn.active")?.dataset?.tab;
+  if (activeTab === "spotify") {
+    $("#sp-url")?.focus();
+    $("#sp-url")?.select();
+  } else if (activeTab === "youtube") {
+    $("#yt-url")?.focus();
+    $("#yt-url")?.select();
+  }
+  toast("Estado reiniciado y tarea cancelada. Ya puedes ingresar otro enlace.", "info");
 }
 
 function appendLog(line) {
@@ -394,16 +464,36 @@ function appendLog(line) {
   log.scrollTop = log.scrollHeight;
 }
 
-async function runResolve(folder, artist, filenames = null) {
+function syncReviewM3u8Controls() {
+  const cb = $("#review-gen-m3u8");
+  const wrap = $("#review-m3u8-name-wrap");
+  const inp = $("#review-playlist-name");
+  if (!cb || !wrap || !inp) return;
+  cb.checked = Boolean(state.generateM3u8);
+  const folderBase = (state.folder || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Playlist";
+  if (!inp.value.trim() || state.playlistTitle) {
+    inp.value = state.playlistTitle || folderBase;
+  }
+  wrap.classList.toggle("hidden", !cb.checked);
+}
+
+async function runResolve(folder, artist, filenames = null, opts = {}) {
   setBusy(true);
   state.folder = folder;
   state.artistHint = artist;
   state.tracks = [];
+  if (opts.playlistTitle !== undefined) state.playlistTitle = opts.playlistTitle || "";
+  if (opts.isPlaylist !== undefined) state.isPlaylist = Boolean(opts.isPlaylist);
+  if (opts.generateM3u8 !== undefined) state.generateM3u8 = Boolean(opts.generateM3u8);
+  if (opts.trackHints !== undefined) state.trackHints = opts.trackHints || null;
 
   try {
     const body = { folder, artist };
     if (Array.isArray(filenames) && filenames.length > 0) {
       body.filenames = filenames;
+    }
+    if (state.trackHints && Object.keys(state.trackHints).length > 0) {
+      body.track_hints = state.trackHints;
     }
     const r = await apiFetch("/api/resolve", {
       method: "POST",
@@ -440,6 +530,7 @@ async function runResolve(folder, artist, filenames = null) {
         state.filter = "all";
         state.search = "";
         $("#table-search").value = "";
+        syncReviewM3u8Controls();
         recomputeDerived();
         renderReviewView();
         goToStep(2);
@@ -450,8 +541,12 @@ async function runResolve(folder, artist, filenames = null) {
       },
       onError(errMsg) {
         setBusy(false);
+        markProgressResetNeeded();
         toast(errMsg, "err");
         $("#progress-message").textContent = `Error: ${errMsg}`;
+      },
+      onCancelled() {
+        setBusy(false);
       },
     });
   } catch (err) {
@@ -467,6 +562,8 @@ async function runDownload(andResolve, noPlaylistOverride = null) {
   const quality = $("#yt-quality").value;
   const artist = $("#yt-artist").value.trim();
   const skipDuplicates = $("#yt-skip-duplicates").checked;
+  const createSubfolder = $("#yt-create-subfolder").checked;
+  const wantM3u8 = $("#yt-generate-m3u8").checked;
 
   const urlCheck = validateYouTubeUrlClient(url);
   if (!urlCheck.ok) {
@@ -507,6 +604,8 @@ async function runDownload(andResolve, noPlaylistOverride = null) {
         quality,
         skip_duplicates: skipDuplicates,
         no_playlist: noPlaylist,
+        create_playlist_subfolder: createSubfolder && !noPlaylist,
+        generate_m3u8_now: !andResolve && wantM3u8 && !noPlaylist,
       }),
     });
     const data = await r.json();
@@ -533,6 +632,7 @@ async function runDownload(andResolve, noPlaylistOverride = null) {
       onComplete(result) {
         const sessionFiles = Array.isArray(result.downloaded_files) ? result.downloaded_files : [];
         const dupInfo = result.skipped_duplicates ? ` (${result.skipped_duplicates} duplicados omitidos)` : "";
+        const m3uInfo = result.m3u8_file ? ` · Playlist: ${result.m3u8_file}` : "";
 
         if (sessionFiles.length === 0) {
           setBusy(false);
@@ -546,22 +646,28 @@ async function runDownload(andResolve, noPlaylistOverride = null) {
           return;
         }
 
-        appendLog(`Descarga finalizada: ${sessionFiles.length} pista(s) en esta sesión${dupInfo}.`);
+        appendLog(`Descarga finalizada: ${sessionFiles.length} pista(s) en esta sesión${dupInfo}${m3uInfo}.`);
         if (result.warnings && result.warnings.length) {
           toast(
-            `Descarga lista (${sessionFiles.length} pista(s) nueva(s)${dupInfo}) con ${result.warnings.length} aviso(s) de YouTube.`,
+            `Descarga lista (${sessionFiles.length} pista(s) nueva(s)${dupInfo}${m3uInfo}) con ${result.warnings.length} aviso(s) de YouTube.`,
             "info",
             { duration: 15000, playSound: true }
           );
         } else {
           toast(
-            `Descarga completada: ${sessionFiles.length} pista(s) nueva(s)${dupInfo}.`,
+            `Descarga completada: ${sessionFiles.length} pista(s) nueva(s)${dupInfo}${m3uInfo}.`,
             "ok",
             { duration: 15000, playSound: true }
           );
         }
         if (andResolve) {
-          runResolve(result.folder, artist, sessionFiles);
+          const isPl = Boolean(result.is_playlist);
+          runResolve(result.folder, artist, sessionFiles, {
+            playlistTitle: result.playlist_title || "",
+            isPlaylist: isPl,
+            generateM3u8: isPl && wantM3u8,
+            trackHints: null,
+          });
         } else {
           setBusy(false);
           $("#local-folder").value = result.folder;
@@ -570,8 +676,354 @@ async function runDownload(andResolve, noPlaylistOverride = null) {
       },
       onError(errMsg) {
         setBusy(false);
+        markProgressResetNeeded();
         toast(errMsg, "err");
         $("#progress-message").textContent = `Error: ${errMsg}`;
+      },
+      onCancelled() {
+        setBusy(false);
+      },
+    });
+  } catch (err) {
+    setBusy(false);
+    hideStep1Progress();
+    toast(err.message, "err");
+  }
+}
+
+/* ==================== SPOTIFY MATCH & BATCH DOWNLOAD ==================== */
+function formatDurSec(sec) {
+  const s = Math.round(Number(sec) || 0);
+  if (s <= 0) return "--:--";
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+function validateSpotifyUrlClient(raw) {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return { ok: false, error: "Ingresa una URL de Spotify." };
+  if (/^spotify:(playlist|album|track):[A-Za-z0-9]{22}$/i.test(cleaned)) {
+    return { ok: true };
+  }
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return { ok: false, error: "Ingresa un enlace válido de Spotify (ej. https://open.spotify.com/playlist/...)." };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "La URL de Spotify debe comenzar con https://." };
+  }
+  const host = (parsed.hostname || "").toLowerCase().replace(/\.$/, "");
+  if (host !== "open.spotify.com" && host !== "play.spotify.com") {
+    return { ok: false, error: "Solo se permiten enlaces de Spotify (open.spotify.com/playlist/..., /album/... o /track/...)." };
+  }
+  const parts = (parsed.pathname || "").split("/").filter(Boolean);
+  while (parts.length && (/^intl-/i.test(parts[0]) || parts[0].toLowerCase() === "embed")) {
+    parts.shift();
+  }
+  if (parts.length < 2 || !["playlist", "album", "track"].includes(parts[0].toLowerCase())) {
+    return { ok: false, error: "El enlace de Spotify debe apuntar a una playlist, álbum o canción." };
+  }
+  if (!/^[A-Za-z0-9]{22}$/.test(parts[1])) {
+    return { ok: false, error: "El identificador de Spotify en la URL no es válido." };
+  }
+  return { ok: true };
+}
+
+function extractYouTubeVideoId(raw) {
+  const cleaned = (raw || "").trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(cleaned)) return cleaned;
+  try {
+    const u = new URL(cleaned);
+    const host = (u.hostname || "").toLowerCase().replace(/\.$/, "");
+    if (!ALLOWED_YOUTUBE_HOSTS.has(host) && !host.endsWith(".youtube.com")) return "";
+    if (host === "youtu.be" || host === "www.youtu.be") {
+      const seg = (u.pathname || "").replace(/^\/+|\/+$/g, "").split("/")[0] || "";
+      return /^[A-Za-z0-9_-]{6,20}$/.test(seg) ? seg : "";
+    }
+    const v = (u.searchParams.get("v") || "").trim();
+    return /^[A-Za-z0-9_-]{6,20}$/.test(v) ? v : "";
+  } catch {
+    return "";
+  }
+}
+
+function updateSpotifySelectionCounts() {
+  const data = state.spotifyMatch;
+  if (!data) return;
+  const selCount = data.tracks.filter((t) => t.checked && t.selected && t.selected.video_id).length;
+  $("#sp-sel-count").textContent = selCount;
+  $("#sp-sel-count-only").textContent = selCount;
+  $("#sp-footer-info").textContent = `${selCount} de ${data.tracks.length} canción(es) seleccionada(s) para descargar`;
+  $("#btn-sp-download-resolve").disabled = selCount === 0 || state.busy;
+  $("#btn-sp-download-only").disabled = selCount === 0 || state.busy;
+}
+
+function renderSpotifyMatchModal() {
+  const data = state.spotifyMatch;
+  if (!data) return;
+
+  $("#modal-sp-title").textContent = `Equivalentes en YouTube — ${data.playlist_name}`;
+  $("#modal-sp-sub").textContent =
+    `${data.matched_count} / ${data.total} encontradas · ${data.high_count} exactas · ${data.review_count} para revisar · ${data.unmatched_count} sin match`;
+  $("#sp-limit-banner").classList.toggle("hidden", !data.truncated_at_100);
+
+  const q = (state.spotifyFilter || "").trim().toLowerCase();
+  const listEl = $("#sp-match-list");
+  const rows = [];
+
+  data.tracks.forEach((t, idx) => {
+    if (q) {
+      const hay = `${t.title} ${t.artists} ${t.selected?.title || ""} ${t.selected?.channel || ""}`.toLowerCase();
+      if (!hay.includes(q)) return;
+    }
+
+    const conf = t.isManual ? "manual" : (t.confidence || "none");
+    let badgeHtml = `<span class="badge badge-danger">Sin match</span>`;
+    if (conf === "high") badgeHtml = `<span class="badge badge-ok">Exacto</span>`;
+    else if (conf === "medium") badgeHtml = `<span class="badge badge-warn">Revisar</span>`;
+    else if (conf === "low") badgeHtml = `<span class="badge badge-warn">Dudoso</span>`;
+    else if (conf === "manual") badgeHtml = `<span class="badge badge-info">Manual</span>`;
+
+    const alts = Array.isArray(t.alternatives) ? t.alternatives : [];
+    const currentVid = t.selected?.video_id || "";
+    const showManual = Boolean(t.manualMode) || (!currentVid && alts.length === 0);
+
+    const optParts = [];
+    alts.forEach((alt, aIdx) => {
+      const diffTxt = alt.duration_diff != null ? ` · Δ${Math.round(alt.duration_diff)}s` : "";
+      const tag = alt.result_type === "song" ? "[YT Music] " : "";
+      const selAttr = !t.manualMode && currentVid === alt.video_id ? "selected" : "";
+      optParts.push(
+        `<option value="alt:${aIdx}" ${selAttr}>${escapeHtml(tag + alt.title)} — ${escapeHtml(alt.channel || "YouTube")} (${formatDurSec(alt.duration_sec)}${diffTxt})</option>`
+      );
+    });
+    if (!alts.length && !t.isManual) {
+      optParts.push(`<option value="none" ${!t.manualMode ? "selected" : ""}>Sin coincidencia automática</option>`);
+    }
+    optParts.push(`<option value="manual" ${t.manualMode || t.isManual ? "selected" : ""}>Pegar enlace de YouTube manual...</option>`);
+
+    const canCheck = Boolean(currentVid);
+    rows.push(`
+      <div class="sp-match-row conf-${conf} ${!t.checked ? "is-unchecked" : ""}" data-sp-idx="${idx}">
+        <input class="sp-row-check" type="checkbox" ${t.checked && canCheck ? "checked" : ""} ${!canCheck ? "disabled" : ""} />
+        <div class="sp-row-num">${t.index}</div>
+        <div class="sp-track-col">
+          <div class="sp-track-title">${escapeHtml(t.title)}</div>
+          <div class="sp-track-meta">
+            <span>${escapeHtml(t.artists || "Artista desconocido")}</span>
+            <span class="sp-dur">${formatDurSec(t.duration_sec)}</span>
+          </div>
+        </div>
+        <div class="sp-yt-col">
+          <div class="sp-yt-head">
+            ${badgeHtml}
+            ${t.selected?.duration_sec ? `<span class="sp-dur">YT ${formatDurSec(t.selected.duration_sec)}</span>` : ""}
+            ${t.selected?.url ? `<span class="sp-dur">${escapeHtml(t.selected.video_id)}</span>` : ""}
+          </div>
+          <select class="sp-yt-select" data-sp-select="${idx}">${optParts.join("")}</select>
+          <div class="sp-manual-wrap ${showManual ? "" : "hidden"}">
+            <input class="sp-manual-input" type="url" data-sp-manual="${idx}" value="${escapeHtml(t.manualUrl || "")}" placeholder="https://youtube.com/watch?v=... o youtu.be/..." />
+          </div>
+        </div>
+      </div>
+    `);
+  });
+
+  listEl.innerHTML = rows.length
+    ? rows.join("")
+    : `<p class="muted" style="text-align:center; padding:24px;">No hay canciones que coincidan con el filtro.</p>`;
+
+  updateSpotifySelectionCounts();
+}
+
+function openSpotifyMatchModal(matchResult) {
+  state.spotifyMatch = matchResult;
+  state.spotifyFilter = "";
+  if ($("#sp-match-search")) $("#sp-match-search").value = "";
+  renderSpotifyMatchModal();
+  $("#modal-spotify-match").classList.remove("hidden");
+}
+
+function closeSpotifyMatchModal() {
+  $("#modal-spotify-match").classList.add("hidden");
+}
+
+async function runSpotifyMatch() {
+  const url = $("#sp-url").value.trim();
+  const folder = $("#sp-folder").value.trim();
+
+  const check = validateSpotifyUrlClient(url);
+  if (!check.ok) {
+    hideStep1Progress();
+    $("#sp-url").focus();
+    return toast(check.error, "err");
+  }
+  if (!folder) {
+    hideStep1Progress();
+    return toast("Elige una carpeta destino.", "err");
+  }
+  if (!state.ffmpegReady) {
+    hideStep1Progress();
+    return toast("Instala FFmpeg antes de descargar canciones.", "err");
+  }
+
+  setBusy(true);
+  try {
+    const r = await apiFetch("/api/spotify/match", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "No se pudo leer la lista de Spotify.");
+
+    showStep1Progress("Leyendo Spotify y buscando equivalentes en YouTube...", "Conectando con Spotify...");
+
+    streamJob(data.job_id, {
+      onEvent(ev) {
+        if (ev.progress !== undefined) {
+          $("#progress-pct").textContent = `${Math.round(ev.progress)}%`;
+          $("#progress-bar-fill").style.width = `${ev.progress}%`;
+        }
+        if (ev.message) {
+          $("#progress-message").textContent = ev.message;
+          appendLog(ev.message);
+        }
+      },
+      onComplete(result) {
+        setBusy(false);
+        $("#progress-pct").textContent = "100%";
+        $("#progress-bar-fill").style.width = "100%";
+        openSpotifyMatchModal(result);
+        toast(
+          `Spotify listo: ${result.matched_count}/${result.total} canciones emparejadas en YouTube. Revisa y confirma para descargar.`,
+          "ok",
+          { duration: 15000, playSound: true }
+        );
+      },
+      onError(errMsg) {
+        setBusy(false);
+        markProgressResetNeeded();
+        toast(errMsg, "err");
+        $("#progress-message").textContent = `Error: ${errMsg}`;
+      },
+      onCancelled() {
+        setBusy(false);
+      },
+    });
+  } catch (err) {
+    setBusy(false);
+    hideStep1Progress();
+    toast(err.message, "err");
+  }
+}
+
+async function runSpotifyBatchDownload(andResolve) {
+  const matchData = state.spotifyMatch;
+  if (!matchData) return;
+
+  const selectedItems = matchData.tracks
+    .filter((t) => t.checked && t.selected && t.selected.video_id)
+    .map((t) => ({
+      video_id: t.selected.video_id,
+      title: t.title || "",
+      artist: t.primary_artist || t.artists || "",
+      album: t.album || "",
+      duration: Number(t.duration_sec || 0),
+    }));
+
+  if (!selectedItems.length) {
+    return toast("Selecciona al menos una canción con equivalente válido en YouTube.", "err");
+  }
+
+  const folder = $("#sp-folder").value.trim();
+  const quality = $("#sp-quality").value;
+  const artist = $("#sp-artist").value.trim();
+  const createSubfolder = $("#sp-create-subfolder").checked;
+  const wantM3u8 = $("#sp-generate-m3u8").checked;
+  const isPlaylist = Boolean(matchData.is_playlist);
+
+  closeSpotifyMatchModal();
+  setBusy(true);
+
+  try {
+    const r = await apiFetch("/api/download-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: selectedItems,
+        folder,
+        quality,
+        playlist_title: matchData.playlist_name || "",
+        is_playlist: isPlaylist,
+        create_playlist_subfolder: createSubfolder && isPlaylist,
+        generate_m3u8_now: !andResolve && wantM3u8 && isPlaylist,
+      }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "No se pudo iniciar la descarga por lotes.");
+
+    showStep1Progress(
+      `Descargando «${matchData.playlist_name}» desde YouTube (${selectedItems.length} pistas)...`,
+      "Preparando descarga con yt-dlp..."
+    );
+
+    streamJob(data.job_id, {
+      onEvent(ev) {
+        if (ev.progress !== undefined) {
+          $("#progress-pct").textContent = `${Math.round(ev.progress)}%`;
+          $("#progress-bar-fill").style.width = `${ev.progress}%`;
+        }
+        if (ev.message) {
+          $("#progress-message").textContent = ev.message;
+          if (ev.message.includes("Listo:") || ev.message.includes("Iniciando")) {
+            appendLog(ev.message);
+          }
+        }
+      },
+      onComplete(result) {
+        const sessionFiles = Array.isArray(result.downloaded_files) ? result.downloaded_files : [];
+        const m3uInfo = result.m3u8_file ? ` · Playlist: ${result.m3u8_file}` : "";
+        if (sessionFiles.length === 0) {
+          setBusy(false);
+          const firstWarn = result.warnings && result.warnings.length ? ` Detalle: ${result.warnings[0]}` : "";
+          appendLog(`No se pudo descargar ningún MP3.${firstWarn}`);
+          $("#progress-message").textContent = `No se descargó ningún MP3.${firstWarn}`;
+          toast(`No se descargó ninguna canción.${firstWarn}`, "err", { duration: 15000, playSound: true });
+          return;
+        }
+
+        appendLog(`Descarga finalizada: ${sessionFiles.length} pista(s) descargadas${m3uInfo}.`);
+        toast(
+          `Descarga completada: ${sessionFiles.length} pista(s)${m3uInfo}.`,
+          result.warnings && result.warnings.length ? "info" : "ok",
+          { duration: 15000, playSound: true }
+        );
+
+        if (andResolve) {
+          runResolve(result.folder, artist, sessionFiles, {
+            playlistTitle: result.playlist_title || matchData.playlist_name || "",
+            isPlaylist: Boolean(result.is_playlist),
+            generateM3u8: Boolean(result.is_playlist) && wantM3u8,
+            trackHints: result.track_hints || null,
+          });
+        } else {
+          setBusy(false);
+          $("#local-folder").value = result.folder;
+          checkLocalFolder(result.folder);
+        }
+      },
+      onError(errMsg) {
+        setBusy(false);
+        markProgressResetNeeded();
+        toast(errMsg, "err");
+        $("#progress-message").textContent = `Error: ${errMsg}`;
+      },
+      onCancelled() {
+        setBusy(false);
       },
     });
   } catch (err) {
@@ -915,10 +1367,17 @@ async function runApply() {
 
   try {
     const payload = state.tracks.map(({ alternatives, ...rest }) => rest);
+    const generateM3u8 = Boolean($("#review-gen-m3u8")?.checked);
+    const playlistName = ($("#review-playlist-name")?.value || state.playlistTitle || "").trim();
     const r = await apiFetch("/api/apply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: state.folder, tracks: payload }),
+      body: JSON.stringify({
+        folder: state.folder,
+        tracks: payload,
+        generate_m3u8: generateM3u8,
+        playlist_name: playlistName,
+      }),
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || "No se pudo iniciar la aplicación.");
@@ -958,6 +1417,25 @@ async function runApply() {
           .map((a) => `<span class="album-chip">${escapeHtml(a.album)} <strong>${a.count}</strong></span>`)
           .join("");
 
+        const m3uBox = $("#result-m3u8-box");
+        const tipBox = $("#result-tip");
+        if (res.m3u8_file && m3uBox) {
+          m3uBox.classList.remove("hidden");
+          $("#result-m3u8-filename").textContent = res.m3u8_file;
+          $("#result-m3u8-count").textContent = `(${res.m3u8_count || res.verified_ok} pistas en orden)`;
+          if (tipBox) {
+            tipBox.innerHTML =
+              `<strong>Tip para Auxio y reproductores móviles:</strong> copia la carpeta completa al celular (con los MP3 y <code>${escapeHtml(res.m3u8_file)}</code> juntos). ` +
+              `Reproductores como Musicolet, Poweramp o VLC detectan la playlist automáticamente; en <strong>Auxio</strong>, pulsa <em>Actualizar biblioteca</em> y luego <em>Playlists → Importar</em>.`;
+          }
+        } else if (m3uBox) {
+          m3uBox.classList.add("hidden");
+          if (tipBox) {
+            tipBox.innerHTML =
+              `<strong>Tip para Auxio (Android):</strong> al copiar la carpeta al celular, abre Auxio y pulsa <em>Actualizar / Reindexar biblioteca</em> para ver todas las portadas y álbumes agrupados correctamente.`;
+          }
+        }
+
         toast(
           allOk
             ? `¡Proceso completado! ${res.verified_ok} / ${res.total} canciones etiquetadas y verificadas.`
@@ -985,6 +1463,7 @@ function bindEvents() {
       const tab = btn.dataset.tab;
       $$(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
       $("#panel-youtube").classList.toggle("hidden", tab !== "youtube");
+      $("#panel-spotify")?.classList.toggle("hidden", tab !== "spotify");
       $("#panel-local").classList.toggle("hidden", tab !== "local");
     });
   });
@@ -995,6 +1474,7 @@ function bindEvents() {
 
   // Folder pickers
   $("#btn-pick-yt-folder").addEventListener("click", () => pickFolderInto($("#yt-folder")));
+  $("#btn-pick-sp-folder")?.addEventListener("click", () => pickFolderInto($("#sp-folder")));
   $("#btn-pick-local-folder").addEventListener("click", () =>
     pickFolderInto($("#local-folder"), (p) => checkLocalFolder(p))
   );
@@ -1008,11 +1488,35 @@ function bindEvents() {
   // Step 1 Actions
   $("#btn-yt-download-resolve").addEventListener("click", () => runDownload(true));
   $("#btn-yt-download-only").addEventListener("click", () => runDownload(false));
+  $("#btn-sp-match")?.addEventListener("click", () => runSpotifyMatch());
+  $("#sp-url")?.addEventListener("keydown", (e) => e.key === "Enter" && !state.busy && runSpotifyMatch());
   $("#btn-local-resolve").addEventListener("click", () => {
     const folder = $("#local-folder").value.trim();
     if (!folder) return toast("Selecciona o pega la ruta de la carpeta local.", "err");
-    runResolve(folder, $("#local-artist").value.trim());
+    runResolve(folder, $("#local-artist").value.trim(), null, {
+      playlistTitle: "",
+      isPlaylist: false,
+      generateM3u8: false,
+      trackHints: null,
+    });
   });
+
+  // Control .m3u8 en Paso 2
+  $("#review-gen-m3u8")?.addEventListener("change", (e) => {
+    state.generateM3u8 = Boolean(e.target.checked);
+    $("#review-m3u8-name-wrap")?.classList.toggle("hidden", !state.generateM3u8);
+    if (state.generateM3u8) {
+      const inp = $("#review-playlist-name");
+      if (inp && !inp.value.trim()) {
+        const folderBase = (state.folder || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Playlist";
+        inp.value = state.playlistTitle || folderBase;
+      }
+      inp?.focus();
+    }
+  });
+
+  // Botón Cancelar / Limpiar barra de progreso (evita tener que reiniciar KiwiTape ante errores)
+  $("#btn-reset-progress")?.addEventListener("click", resetStep1Session);
 
   // Step 2 Filters & Search
   $$("#filter-pills .pill").forEach((pill) => {
@@ -1181,6 +1685,120 @@ function bindEvents() {
     cb?.(false);
   });
 
+  // Modal Spotify -> YouTube match
+  $("#btn-close-sp-modal")?.addEventListener("click", closeSpotifyMatchModal);
+  $("#btn-sp-cancel")?.addEventListener("click", closeSpotifyMatchModal);
+  $("#btn-sp-download-resolve")?.addEventListener("click", () => runSpotifyBatchDownload(true));
+  $("#btn-sp-download-only")?.addEventListener("click", () => runSpotifyBatchDownload(false));
+  $("#sp-match-search")?.addEventListener("input", (e) => {
+    state.spotifyFilter = e.target.value;
+    renderSpotifyMatchModal();
+  });
+  $("#btn-sp-sel-all")?.addEventListener("click", () => {
+    if (!state.spotifyMatch) return;
+    state.spotifyMatch.tracks.forEach((t) => {
+      t.checked = Boolean(t.selected && t.selected.video_id);
+    });
+    renderSpotifyMatchModal();
+  });
+  $("#btn-sp-sel-high")?.addEventListener("click", () => {
+    if (!state.spotifyMatch) return;
+    state.spotifyMatch.tracks.forEach((t) => {
+      t.checked = Boolean(t.selected && t.selected.video_id && (t.confidence === "high" || t.isManual));
+    });
+    renderSpotifyMatchModal();
+  });
+  $("#btn-sp-sel-none")?.addEventListener("click", () => {
+    if (!state.spotifyMatch) return;
+    state.spotifyMatch.tracks.forEach((t) => {
+      t.checked = false;
+    });
+    renderSpotifyMatchModal();
+  });
+  $("#sp-match-list")?.addEventListener("change", (e) => {
+    const row = e.target.closest(".sp-match-row");
+    if (!row || !state.spotifyMatch) return;
+    const idx = Number(row.dataset.spIdx);
+    const t = state.spotifyMatch.tracks[idx];
+    if (!t) return;
+
+    if (e.target.classList.contains("sp-row-check")) {
+      t.checked = Boolean(e.target.checked);
+      row.classList.toggle("is-unchecked", !t.checked);
+      updateSpotifySelectionCounts();
+      return;
+    }
+
+    if (e.target.classList.contains("sp-yt-select")) {
+      const val = e.target.value;
+      if (val === "manual") {
+        t.manualMode = true;
+        renderSpotifyMatchModal();
+        const inp = $(`input[data-sp-manual="${idx}"]`);
+        inp?.focus();
+      } else if (val.startsWith("alt:")) {
+        const aIdx = Number(val.slice(4));
+        const cand = (t.alternatives || [])[aIdx] || null;
+        t.manualMode = false;
+        t.isManual = false;
+        t.selected = cand;
+        if (cand) {
+          t.checked = true;
+          t.confidence =
+            cand.score >= 78 && (cand.duration_diff == null || cand.duration_diff <= 15)
+              ? "high"
+              : cand.score >= 58
+                ? "medium"
+                : "low";
+        }
+        renderSpotifyMatchModal();
+      }
+    }
+  });
+  $("#sp-match-list")?.addEventListener("input", (e) => {
+    if (!e.target.classList.contains("sp-manual-input") || !state.spotifyMatch) return;
+    const idx = Number(e.target.dataset.spManual);
+    const t = state.spotifyMatch.tracks[idx];
+    if (!t) return;
+    const raw = e.target.value;
+    t.manualUrl = raw;
+    const vid = extractYouTubeVideoId(raw);
+    const row = e.target.closest(".sp-match-row");
+    const cb = row?.querySelector(".sp-row-check");
+    if (vid) {
+      t.isManual = true;
+      t.selected = {
+        video_id: vid,
+        url: `https://www.youtube.com/watch?v=${vid}`,
+        title: "Enlace manual de YouTube",
+        channel: "Manual",
+        duration_sec: 0,
+        duration_diff: null,
+        score: 100,
+      };
+      t.checked = true;
+      if (cb) {
+        cb.disabled = false;
+        cb.checked = true;
+      }
+      row?.classList.remove("is-unchecked", "conf-none", "conf-medium", "conf-low");
+      row?.classList.add("conf-manual");
+      const badge = row?.querySelector(".sp-yt-head .badge");
+      if (badge) {
+        badge.className = "badge badge-info";
+        badge.textContent = "Manual";
+      }
+    } else if (t.isManual) {
+      t.selected = null;
+      t.checked = false;
+      if (cb) {
+        cb.checked = false;
+        cb.disabled = true;
+      }
+    }
+    updateSpotifySelectionCounts();
+  });
+
   // Cerrar modales al hacer clic fuera
   $("#modal-alts").addEventListener("click", (e) => e.target === $("#modal-alts") && closeAlternativesModal());
   $("#modal-cover").addEventListener("click", (e) => e.target === $("#modal-cover") && closeCoverModal());
@@ -1188,13 +1806,52 @@ function bindEvents() {
     "click",
     (e) => e.target === $("#modal-playlist-choice") && closePlaylistChoiceModal()
   );
+  $("#modal-spotify-match")?.addEventListener(
+    "click",
+    (e) => e.target === $("#modal-spotify-match") && closeSpotifyMatchModal()
+  );
 
-  // Atajos de teclado discretos (Esc cierra modales, / enfoca buscador en Paso 2)
+  // Popovers informativos reutilizables (ⓘ)
+  function closeAllInfoTips(exceptTip = null, blurActive = false) {
+    $$(".info-tip.open").forEach((tip) => {
+      if (tip === exceptTip) return;
+      tip.classList.remove("open");
+      tip.querySelector(".info-tip-btn")?.setAttribute("aria-expanded", "false");
+      if (blurActive && tip.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    });
+    if (blurActive && document.activeElement?.classList?.contains("info-tip-btn")) {
+      document.activeElement.blur();
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".info-tip-btn");
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const tip = btn.closest(".info-tip");
+      if (!tip) return;
+      const willOpen = !tip.classList.contains("open");
+      closeAllInfoTips(tip);
+      tip.classList.toggle("open", willOpen);
+      btn.setAttribute("aria-expanded", String(willOpen));
+      return;
+    }
+    if (!e.target.closest(".info-tip")) {
+      closeAllInfoTips();
+    }
+  });
+
+  // Atajos de teclado discretos (Esc cierra modales y popovers, / enfoca buscador en Paso 2)
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      closeAllInfoTips(null, true);
       if (!$("#modal-alts").classList.contains("hidden")) closeAlternativesModal();
       if (!$("#modal-cover").classList.contains("hidden")) closeCoverModal();
       if (!$("#modal-playlist-choice").classList.contains("hidden")) closePlaylistChoiceModal();
+      if ($("#modal-spotify-match") && !$("#modal-spotify-match").classList.contains("hidden")) closeSpotifyMatchModal();
       return;
     }
     if (
@@ -1240,6 +1897,27 @@ function bindEvents() {
   $("#btn-copy-winget").addEventListener("click", async () => {
     await navigator.clipboard.writeText("winget install Gyan.FFmpeg");
     toast("Comando copiado al portapapeles.", "ok");
+  });
+
+  // En modo ventana nativa (pywebview), cerrar la ventana detiene el servidor automáticamente
+  if (IS_DESKTOP_MODE) {
+    $("#btn-shutdown")?.classList.add("hidden");
+  }
+
+  // Enlaces externos (Ko-fi) abren el navegador del sistema en modo ventana nativa
+  document.addEventListener("click", async (e) => {
+    const extLink = e.target.closest('a[data-external="true"]');
+    if (!extLink || !IS_DESKTOP_MODE) return;
+    e.preventDefault();
+    try {
+      await apiFetch("/api/open-external", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: extLink.href }),
+      });
+    } catch {
+      window.open(extLink.href, "_blank", "noopener,noreferrer");
+    }
   });
 
   // Shutdown server

@@ -40,7 +40,7 @@ rem 2. Verificar si Python existe y tiene todas las librerias necesarias
 if not defined PY_CMD (
     set "NEED_PYTHON=1"
 ) else (
-    "%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests" >nul 2>&1
+    "%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests, webview" >nul 2>&1
     if errorlevel 1 set "NEED_PYTHON=1"
 )
 
@@ -84,7 +84,26 @@ if not defined PY_CMD (
     exit /b 1
 )
 
-"%PY_CMD%" "%~dp0main.py" --open-browser %*
+rem Si se pasa --browser o --headless, mantener consola visible; si no, lanzar pythonw sin ventana CMD
+set "USE_CONSOLE=0"
+for %%A in (%*) do (
+    if /I "%%~A"=="--browser" set "USE_CONSOLE=1"
+    if /I "%%~A"=="--headless" set "USE_CONSOLE=1"
+    if /I "%%~A"=="--no-browser" set "USE_CONSOLE=1"
+)
+
+set "PYW_CMD="
+for %%F in ("%PY_CMD%") do (
+    if exist "%%~dpFpythonw.exe" set "PYW_CMD=%%~dpFpythonw.exe"
+    if not defined PYW_CMD if exist "%%~dpFpyw.exe" set "PYW_CMD=%%~dpFpyw.exe"
+)
+
+if "%USE_CONSOLE%"=="0" if defined PYW_CMD (
+    start "" "%PYW_CMD%" "%~dp0main.py" %*
+    exit /b 0
+)
+
+"%PY_CMD%" "%~dp0main.py" %*
 if errorlevel 1 (
     echo.
     echo [KiwiTape] El servidor finalizo con un error.

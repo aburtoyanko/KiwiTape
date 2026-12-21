@@ -12,8 +12,10 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import yt_dlp
 
-from core.jobs import JobState
+from core.jobs import JobCancelledError, JobState
+from core.metadata import sanitize_filename
 from core.paths import APP_DIR
+from core.tagger import write_m3u8_playlist
 
 BASE_DIR = APP_DIR
 
@@ -182,6 +184,24 @@ def strip_playlist_from_url(url: str) -> str:
     return url.strip()
 
 
+def resolve_playlist_output_dir(
+    dest_folder: str,
+    playlist_title: str,
+    create_subfolder: bool,
+    is_playlist: bool,
+) -> tuple[Path, bool]:
+    """Calcula la carpeta de salida final; si es playlist y create_subfolder=True, crea una subcarpeta limpia."""
+    base_dir = Path(dest_folder).expanduser().resolve()
+    created_sub = False
+    if is_playlist and create_subfolder and (playlist_title or "").strip():
+        sub_name = sanitize_filename(playlist_title)
+        if sub_name and base_dir.name.lower() != sub_name.lower():
+            base_dir = base_dir / sub_name
+            created_sub = True
+    base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir, created_sub
+
+
 def download_youtube_to_mp3(
     url: str,
     dest_folder: str,
@@ -189,6 +209,8 @@ def download_youtube_to_mp3(
     job: JobState,
     skip_duplicates: bool = True,
     no_playlist: bool = False,
+    create_playlist_subfolder: bool = False,
+    generate_m3u8_now: bool = False,
 ) -> Dict[str, Any]:
     ffmpeg_dir = find_ffmpeg_dir()
     if not ffmpeg_dir:
@@ -197,27 +219,18 @@ def download_youtube_to_mp3(
             "o coloca ffmpeg.exe y ffprobe.exe dentro de la carpeta 'bin' de KiwiTape."
         )
 
-    out_dir = Path(dest_folder).expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     url = validate_youtube_url(url)
     if no_playlist:
         url = strip_playlist_from_url(url)
-
-    before_mp3s: Dict[str, int] = {}
-    for existing in out_dir.glob("*.mp3"):
-        try:
-            before_mp3s[existing.name] = existing.stat().st_mtime_ns
-        except OSError:
-            pass
 
     job.emit("progress", {"progress": 2, "message": "Analizando URL de YouTube..."})
 
     js_runtimes = find_js_runtimes()
 
-    # Pre-inspección rápida (extract_flat) para conocer el total y opcionalmente filtrar duplicados
+    # Pre-inspección rápida (extract_flat) para conocer el total, detectar playlist y filtrar duplicados
     total_items = 1
     playlist_title = ""
+    is_playlist = False
     playlist_items_spec: Optional[str] = None
     skipped_duplicates = 0
     try:
@@ -236,6 +249,7 @@ def download_youtube_to_mp3(
                 entries = info.get("entries")
                 if entries is not None and not no_playlist:
                     entries_list = list(entries)
+                    is_playlist = True
                     playlist_title = info.get("title") or ""
                     if skip_duplicates and len(entries_list) > 1:
                         seen_titles = set()
@@ -267,14 +281,29 @@ def download_youtube_to_mp3(
     except Exception:
         total_items = 1
 
+    out_dir, created_subfolder = resolve_playlist_output_dir(
+        dest_folder,
+        playlist_title,
+        create_subfolder=create_playlist_subfolder,
+        is_playlist=is_playlist,
+    )
+
+    before_mp3s: Dict[str, int] = {}
+    for existing in out_dir.glob("*.mp3"):
+        try:
+            before_mp3s[existing.name] = existing.stat().st_mtime_ns
+        except OSError:
+            pass
+
     dup_note = f" (se omitieron {skipped_duplicates} duplicados)" if skipped_duplicates > 0 else ""
+    sub_note = f" → subcarpeta «{out_dir.name}»" if created_subfolder else ""
     job.emit(
         "progress",
         {
             "progress": 5,
             "current": 0,
             "total": total_items,
-            "message": f"Encontradas {total_items} pista(s) únicas{f' en «{playlist_title}»' if playlist_title else ''}{dup_note}. Iniciando descarga...",
+            "message": f"Encontradas {total_items} pista(s) únicas{f' en «{playlist_title}»' if playlist_title else ''}{dup_note}{sub_note}. Iniciando descarga...",
         },
     )
 
@@ -286,6 +315,7 @@ def download_youtube_to_mp3(
     }
 
     def progress_hook(d: Dict[str, Any]) -> None:
+        job.check_cancelled()
         status = d.get("status")
         info_d = d.get("info_dict") or {}
         vid = info_d.get("id") or ""
@@ -324,6 +354,7 @@ def download_youtube_to_mp3(
             )
 
     def postprocessor_hook(d: Dict[str, Any]) -> None:
+        job.check_cancelled()
         pp_name = str(d.get("postprocessor") or "")
         if d.get("status") == "finished" and ("ExtractAudio" in pp_name or "MoveFiles" in pp_name):
             info_d = d.get("info_dict") or {}
@@ -417,14 +448,256 @@ def download_youtube_to_mp3(
             seen_names.add(mp3.name)
             session_files.append(mp3.name)
 
+    m3u8_file = ""
+    m3u8_count = 0
+    if generate_m3u8_now and is_playlist and session_files:
+        m3u8_entries = [{"filename": name, "title": Path(name).stem} for name in session_files]
+        m3u8_path, m3u8_count = write_m3u8_playlist(out_dir, playlist_title or out_dir.name, m3u8_entries)
+        if m3u8_path:
+            m3u8_file = m3u8_path.name
+
     mp3_count = len(list(out_dir.glob("*.mp3")))
     return {
         "folder": str(out_dir),
         "playlist_title": playlist_title,
+        "is_playlist": is_playlist,
+        "created_subfolder": created_subfolder,
         "downloaded_count": len(session_files),
         "skipped_duplicates": skipped_duplicates,
         "total_mp3_in_folder": mp3_count,
         "downloaded_files": session_files,
+        "m3u8_file": m3u8_file,
+        "m3u8_count": m3u8_count,
         "warnings": state["failed"][:20],
+        "quality": quality,
+    }
+
+
+YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+
+
+def download_youtube_batch(
+    items: List[Dict[str, Any]],
+    dest_folder: str,
+    quality: str,
+    job: JobState,
+    playlist_title: str = "",
+    is_playlist: bool = True,
+    create_playlist_subfolder: bool = True,
+    generate_m3u8_now: bool = False,
+) -> Dict[str, Any]:
+    """Descarga una lista concreta de videos de YouTube (p. ej. emparejados desde Spotify) en orden exacto."""
+    ffmpeg_dir = find_ffmpeg_dir()
+    if not ffmpeg_dir:
+        raise RuntimeError(
+            "No se encontró FFmpeg en este PC. Instálalo con 'winget install Gyan.FFmpeg' "
+            "o coloca ffmpeg.exe y ffprobe.exe dentro de la carpeta 'bin' de KiwiTape."
+        )
+
+    valid_items: List[Dict[str, Any]] = []
+    seen_vids = set()
+    for raw in items:
+        vid = str(raw.get("video_id") or "").strip()
+        if not vid or not YT_VIDEO_ID_RE.match(vid) or vid in seen_vids:
+            continue
+        seen_vids.add(vid)
+        valid_items.append(
+            {
+                "video_id": vid,
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "title": str(raw.get("title") or "").strip(),
+                "artist": str(raw.get("artist") or "").strip(),
+                "album": str(raw.get("album") or "").strip(),
+                "duration": float(raw.get("duration") or 0),
+            }
+        )
+
+    if not valid_items:
+        raise ValueError("No se seleccionó ningún video válido de YouTube para descargar.")
+
+    out_dir, created_subfolder = resolve_playlist_output_dir(
+        dest_folder,
+        playlist_title,
+        create_subfolder=create_playlist_subfolder,
+        is_playlist=is_playlist,
+    )
+
+    js_runtimes = find_js_runtimes()
+    pp = _build_quality_postprocessor(quality)
+    total_items = len(valid_items)
+
+    sub_note = f" → subcarpeta «{out_dir.name}»" if created_subfolder else ""
+    job.emit(
+        "progress",
+        {
+            "progress": 3,
+            "current": 0,
+            "total": total_items,
+            "message": f"Iniciando descarga de {total_items} pista(s){f' de «{playlist_title}»' if playlist_title else ''}{sub_note}...",
+        },
+    )
+
+    session_files: List[str] = []
+    track_hints: Dict[str, Dict[str, Any]] = {}
+    warnings: List[str] = []
+
+    for idx, item in enumerate(valid_items, 1):
+        job.check_cancelled()
+        vid = item["video_id"]
+        label = f"{item['artist']} — {item['title']}" if (item["artist"] and item["title"]) else (item["title"] or vid)
+        item_state = {"filepath": "", "errors": []}
+
+        def progress_hook(d: Dict[str, Any], _idx=idx, _label=label) -> None:
+            job.check_cancelled()
+            st = d.get("status")
+            if st == "downloading":
+                total_b = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                down_b = d.get("downloaded_bytes") or 0
+                frac = (down_b / total_b) if total_b > 0 else 0.0
+                overall = min(98.0, 3.0 + (((_idx - 1) + frac * 0.8) / max(1, total_items)) * 92.0)
+                pct_str = d.get("_percent_str", "").strip()
+                speed = d.get("_speed_str", "").strip()
+                job.emit(
+                    "download_progress",
+                    {
+                        "progress": round(overall, 1),
+                        "current": _idx,
+                        "total": total_items,
+                        "track_title": _label,
+                        "message": f"[{_idx}/{total_items}] Descargando: {_label} ({pct_str}{f' · {speed}' if speed else ''})",
+                    },
+                )
+            elif st == "finished":
+                overall = min(98.0, 3.0 + (((_idx - 1) + 0.85) / max(1, total_items)) * 92.0)
+                job.emit(
+                    "download_progress",
+                    {
+                        "progress": round(overall, 1),
+                        "current": _idx,
+                        "total": total_items,
+                        "track_title": _label,
+                        "message": f"[{_idx}/{total_items}] Convirtiendo a MP3: {_label}",
+                    },
+                )
+
+        def postprocessor_hook(d: Dict[str, Any], _idx=idx, _label=label) -> None:
+            pp_name = str(d.get("postprocessor") or "")
+            if d.get("status") == "finished" and ("ExtractAudio" in pp_name or "MoveFiles" in pp_name):
+                info_d = d.get("info_dict") or {}
+                fp = info_d.get("filepath") or ""
+                if fp:
+                    item_state["filepath"] = fp
+
+        class _BatchLogger:
+            def debug(self, msg: str) -> None:
+                pass
+
+            def warning(self, msg: str) -> None:
+                pass
+
+            def error(self, msg: str) -> None:
+                clean = msg.replace("ERROR:", "").strip()
+                if clean:
+                    item_state["errors"].append(clean)
+
+        ydl_opts: Dict[str, Any] = {
+            "format": "bestaudio/best",
+            "outtmpl": str(out_dir / "%(title)s [%(id)s].%(ext)s"),
+            "ffmpeg_location": ffmpeg_dir,
+            "postprocessors": [pp],
+            "ignoreerrors": True,
+            "noplaylist": True,
+            "nooverwrites": False,
+            "continuedl": True,
+            "retries": 3,
+            "fragment_retries": 3,
+            "js_runtimes": js_runtimes,
+            "remote_components": {"ejs:github"},
+            "quiet": True,
+            "no_warnings": True,
+            "progress_hooks": [progress_hook],
+            "postprocessor_hooks": [postprocessor_hook],
+            "logger": _BatchLogger(),
+            "windowsfilenames": True,
+        }
+
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([item["url"]])
+        except JobCancelledError:
+            raise
+        except Exception as exc:
+            item_state["errors"].append(str(exc))
+
+        # Ubicar el MP3 descargado de esta pista
+        found_name = ""
+        if item_state["filepath"]:
+            cand = Path(item_state["filepath"])
+            if cand.exists() and cand.suffix.lower() == ".mp3":
+                found_name = cand.name
+        if not found_name:
+            matches = sorted(out_dir.glob(f"*[{vid}].mp3"))
+            if matches:
+                found_name = matches[0].name
+
+        if found_name:
+            if found_name not in session_files:
+                session_files.append(found_name)
+            if item["title"] or item["artist"]:
+                hint_payload = {
+                    "title": item["title"],
+                    "artist": item["artist"],
+                    "album": item["album"],
+                    "duration": item["duration"],
+                }
+                track_hints[vid] = hint_payload
+                track_hints[found_name.lower()] = hint_payload
+            overall = min(99.0, 3.0 + (idx / max(1, total_items)) * 93.0)
+            job.emit(
+                "download_progress",
+                {
+                    "progress": round(overall, 1),
+                    "current": idx,
+                    "total": total_items,
+                    "track_title": label,
+                    "message": f"[{idx}/{total_items}] Listo: {label}",
+                },
+            )
+        else:
+            err_detail = item_state["errors"][0] if item_state["errors"] else "No se pudo descargar esta pista."
+            warnings.append(f"{label}: {err_detail}")
+
+    m3u8_file = ""
+    m3u8_count = 0
+    if generate_m3u8_now and is_playlist and session_files:
+        m3u8_entries = []
+        for fname in session_files:
+            h = track_hints.get(fname.lower()) or {}
+            m3u8_entries.append(
+                {
+                    "filename": fname,
+                    "title": h.get("title") or Path(fname).stem,
+                    "artist": h.get("artist") or "",
+                    "duration": h.get("duration") or 0,
+                }
+            )
+        m3u8_path, m3u8_count = write_m3u8_playlist(out_dir, playlist_title or out_dir.name, m3u8_entries)
+        if m3u8_path:
+            m3u8_file = m3u8_path.name
+
+    mp3_count = len(list(out_dir.glob("*.mp3")))
+    return {
+        "folder": str(out_dir),
+        "playlist_title": playlist_title,
+        "is_playlist": is_playlist,
+        "created_subfolder": created_subfolder,
+        "downloaded_count": len(session_files),
+        "skipped_duplicates": 0,
+        "total_mp3_in_folder": mp3_count,
+        "downloaded_files": session_files,
+        "track_hints": track_hints,
+        "m3u8_file": m3u8_file,
+        "m3u8_count": m3u8_count,
+        "warnings": warnings[:25],
         "quality": quality,
     }

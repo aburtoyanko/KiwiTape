@@ -9,7 +9,10 @@ yt-dlp[default]>=2026.12.12
 mutagen>=1.47.0
 pillow>=10.0.0
 
-# Consultas a APIs públicas (iTunes, Deezer, YouTube Music) y emparejamiento difuso
+# Consultas a APIs públicas (iTunes, Deezer, YouTube Music, Spotify embed) y emparejamiento difuso
 requests>=2.31.0
 rapidfuzz>=3.9.0
 ytmusicapi>=1.8.0
+
+# Ventana de escritorio nativa sin consola CMD (Microsoft Edge WebView2 en Windows)
+pywebview>=5.3; sys_platform == "win32"

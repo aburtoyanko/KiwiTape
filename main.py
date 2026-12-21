@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import secrets
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -23,10 +25,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from core.downloader import download_youtube_to_mp3, find_ffmpeg_dir, validate_youtube_url
+from core.downloader import (
+    download_youtube_batch,
+    download_youtube_to_mp3,
+    find_ffmpeg_dir,
+    validate_youtube_url,
+)
 from core.jobs import JobManager
 from core.metadata import manual_search, resolve_folder
 from core.paths import APP_DIR, RESOURCE_DIR, is_frozen
+from core.spotify import match_spotify_to_youtube, parse_spotify_url
 from core.tagger import apply_and_verify, delete_tracks_files, get_cover_bytes, is_safe_public_url
 
 BASE_DIR = APP_DIR
@@ -34,13 +42,19 @@ STATIC_DIR = RESOURCE_DIR / "static"
 
 SESSION_TOKEN = secrets.token_urlsafe(24)
 ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+ALLOWED_EXTERNAL_URLS = {
+    "https://ko-fi.com/kiwiaburto",
+    "https://github.com/aburtoyanko/KiwiTape",
+}
 
-app = FastAPI(title="KiwiTape", version="1.1.0")
+app = FastAPI(title="KiwiTape", version="1.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
 _uvicorn_server: Optional[uvicorn.Server] = None
+_desktop_window: Any = None
 _shutdown_requested = False
+_subprocess_patched = False
 
 
 def _extract_hostname(host_header: str) -> str:
@@ -89,6 +103,8 @@ class DownloadRequest(BaseModel):
     quality: str = Field(default="auto")
     skip_duplicates: bool = Field(default=True)
     no_playlist: bool = Field(default=False)
+    create_playlist_subfolder: bool = Field(default=True)
+    generate_m3u8_now: bool = Field(default=False)
 
 
 class DeleteTracksRequest(BaseModel):
@@ -100,11 +116,14 @@ class ResolveRequest(BaseModel):
     folder: str = Field(..., min_length=1)
     artist: str = Field(default="")
     filenames: Optional[List[str]] = Field(default=None)
+    track_hints: Optional[Dict[str, Dict[str, Any]]] = Field(default=None)
 
 
 class ApplyRequest(BaseModel):
     folder: str = Field(..., min_length=1)
     tracks: List[Dict[str, Any]]
+    generate_m3u8: bool = Field(default=False)
+    playlist_name: str = Field(default="")
 
 
 class FolderRequest(BaseModel):
@@ -113,6 +132,32 @@ class FolderRequest(BaseModel):
 
 class PickFolderRequest(BaseModel):
     initial_dir: str = Field(default="")
+
+
+class ExternalUrlRequest(BaseModel):
+    url: str = Field(..., min_length=8)
+
+
+class SpotifyMatchRequest(BaseModel):
+    url: str = Field(..., min_length=8)
+
+
+class BatchDownloadItem(BaseModel):
+    video_id: str = Field(..., min_length=6, max_length=20)
+    title: str = Field(default="")
+    artist: str = Field(default="")
+    album: str = Field(default="")
+    duration: float = Field(default=0.0)
+
+
+class BatchDownloadRequest(BaseModel):
+    items: List[BatchDownloadItem] = Field(..., min_length=1)
+    folder: str = Field(..., min_length=1)
+    quality: str = Field(default="auto")
+    playlist_title: str = Field(default="")
+    is_playlist: bool = Field(default=True)
+    create_playlist_subfolder: bool = Field(default=True)
+    generate_m3u8_now: bool = Field(default=False)
 
 
 def _default_music_dir() -> str:
@@ -150,7 +195,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app": "KiwiTape",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "ffmpeg_ready": bool(ff),
     }
 
@@ -196,19 +241,42 @@ def _run_native_folder_dialog(initial_dir: str) -> str:
 
 @app.post("/api/pick-folder")
 def pick_folder(req: PickFolderRequest) -> Dict[str, Any]:
-    """Abre el diálogo nativo de Windows en un subproceso limpio (compatible con .py y .exe)."""
+    """Abre el diálogo nativo de Windows (vía pywebview si hay ventana activa, o subproceso limpio)."""
     init = req.initial_dir.strip() if req.initial_dir else _default_music_dir()
     if not Path(init).exists():
         init = _default_music_dir()
 
+    # 1. En modo ventana nativa pywebview, usar el diálogo nativo sin abrir subprocesos
+    if _desktop_window is not None:
+        try:
+            import webview  # type: ignore
+
+            dialog_type = getattr(getattr(webview, "FileDialog", None), "FOLDER", getattr(webview, "FOLDER_DIALOG", 20))
+            res = _desktop_window.create_file_dialog(dialog_type, directory=init)
+            if not res:
+                return {"cancelled": True, "path": "", "mp3_count": 0}
+            selected = res[0] if isinstance(res, (list, tuple)) else str(res)
+            selected = (selected or "").strip()
+            if not selected:
+                return {"cancelled": True, "path": "", "mp3_count": 0}
+            p = Path(selected)
+            mp3_count = len(list(p.glob("*.mp3"))) if p.exists() and p.is_dir() else 0
+            return {"cancelled": False, "path": str(p), "mp3_count": mp3_count}
+        except Exception:
+            pass
+
+    # 2. Fallback: subproceso limpio (compatible con .py y .exe, sin consola negra en Windows)
     cmd = [sys.executable, "--pick-folder", init] if is_frozen() else [sys.executable, str(Path(__file__).resolve()), "--pick-folder", init]
+    popen_kwargs: Dict[str, Any] = {
+        "text": True,
+        "encoding": "utf-8",
+        "timeout": 180,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
     try:
-        out = subprocess.check_output(
-            cmd,
-            text=True,
-            encoding="utf-8",
-            timeout=180,
-        ).strip()
+        out = subprocess.check_output(cmd, **popen_kwargs).strip()
     except subprocess.TimeoutExpired:
         return {"cancelled": True, "path": "", "mp3_count": 0}
     except Exception as exc:
@@ -220,6 +288,20 @@ def pick_folder(req: PickFolderRequest) -> Dict[str, Any]:
     p = Path(out)
     mp3_count = len(list(p.glob("*.mp3"))) if p.exists() and p.is_dir() else 0
     return {"cancelled": False, "path": str(p), "mp3_count": mp3_count}
+
+
+@app.post("/api/open-external")
+def open_external_url(req: ExternalUrlRequest) -> Dict[str, Any]:
+    """Abre un enlace externo verificado en el navegador del sistema (útil en modo ventana WebView2)."""
+    target = (req.url or "").strip().rstrip("/")
+    allowed = {u.rstrip("/") for u in ALLOWED_EXTERNAL_URLS}
+    if target not in allowed:
+        raise HTTPException(status_code=400, detail="URL externa no permitida.")
+    try:
+        webbrowser.open(target)
+        return {"ok": True}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/api/open-folder")
@@ -257,6 +339,37 @@ def start_download(req: DownloadRequest) -> Dict[str, Any]:
             j,
             skip_duplicates=req.skip_duplicates,
             no_playlist=req.no_playlist,
+            create_playlist_subfolder=req.create_playlist_subfolder,
+            generate_m3u8_now=req.generate_m3u8_now,
+        ),
+    )
+    return {"job_id": job.job_id}
+
+
+@app.post("/api/spotify/match")
+def start_spotify_match(req: SpotifyMatchRequest) -> Dict[str, Any]:
+    try:
+        parse_spotify_url(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    job = jobs.create_and_run("spotify_match", lambda j: match_spotify_to_youtube(req.url, j))
+    return {"job_id": job.job_id}
+
+
+@app.post("/api/download-batch")
+def start_download_batch(req: BatchDownloadRequest) -> Dict[str, Any]:
+    raw_items = [item.model_dump() for item in req.items]
+    job = jobs.create_and_run(
+        "download_batch",
+        lambda j: download_youtube_batch(
+            raw_items,
+            req.folder,
+            req.quality,
+            j,
+            playlist_title=req.playlist_title,
+            is_playlist=req.is_playlist,
+            create_playlist_subfolder=req.create_playlist_subfolder,
+            generate_m3u8_now=req.generate_m3u8_now,
         ),
     )
     return {"job_id": job.job_id}
@@ -284,7 +397,7 @@ def start_resolve(req: ResolveRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="No se encontraron archivos .mp3 en esa carpeta.")
     job = jobs.create_and_run(
         "resolve",
-        lambda j: resolve_folder(str(p), req.artist, j, filenames=req.filenames),
+        lambda j: resolve_folder(str(p), req.artist, j, filenames=req.filenames, track_hints=req.track_hints),
     )
     return {"job_id": job.job_id}
 
@@ -295,9 +408,28 @@ def start_apply(req: ApplyRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="No se recibieron canciones para aplicar.")
     job = jobs.create_and_run(
         "apply",
-        lambda j: apply_and_verify(req.folder, req.tracks, j),
+        lambda j: apply_and_verify(
+            req.folder,
+            req.tracks,
+            j,
+            generate_m3u8=req.generate_m3u8,
+            playlist_name=req.playlist_name,
+        ),
     )
     return {"job_id": job.job_id}
+
+
+@app.post("/api/jobs/reset")
+def reset_jobs() -> Dict[str, Any]:
+    """Cancela cualquier tarea activa en curso y limpia la cola/estado de trabajos en memoria."""
+    cancelled = jobs.reset_all()
+    return {"ok": True, "cancelled": cancelled}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> Dict[str, Any]:
+    cancelled = jobs.cancel_job(job_id)
+    return {"ok": True, "cancelled": cancelled}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -387,13 +519,143 @@ def _pick_free_port(host: str, preferred: int) -> int:
     return preferred
 
 
+def _is_windowless() -> bool:
+    return sys.stdout is None or sys.stderr is None
+
+
+def _setup_windowless_logging() -> Path:
+    """Redirige stdout/stderr a archivo cuando no hay consola (PyInstaller console=False / pythonw)."""
+    logs_dir = APP_DIR / "cache" / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = logs_dir / "kiwitape.log"
+    if sys.stdout is None or sys.stderr is None:
+        stream = open(log_path, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = stream
+        if sys.stderr is None:
+            sys.stderr = stream
+    return log_path
+
+
+def _patch_windows_subprocesses() -> None:
+    """Evita que ffmpeg.exe / deno.exe abran ventanas CMD fugaces en Windows sin consola."""
+    global _subprocess_patched
+    if _subprocess_patched or os.name != "nt":
+        return
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    create_new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+    detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    orig_init = subprocess.Popen.__init__
+
+    def _silent_popen_init(self, args, *p_args, **kwargs):
+        exe_name = ""
+        if isinstance(args, (list, tuple)) and args:
+            exe_name = str(args[0]).lower()
+        elif isinstance(args, str):
+            exe_name = args.lower()
+
+        if "explorer.exe" not in exe_name:
+            flags = int(kwargs.get("creationflags", 0) or 0)
+            if not (flags & (create_new_console | detached)):
+                kwargs["creationflags"] = flags | create_no_window
+        return orig_init(self, args, *p_args, **kwargs)
+
+    subprocess.Popen.__init__ = _silent_popen_init  # type: ignore[method-assign]
+    _subprocess_patched = True
+
+
+def _set_windows_app_id(app_id: str = "KiwiTape.Desktop.App") -> None:
+    """Asigna un AppUserModelID propio para que la barra de tareas muestre el ícono de KiwiTape y no el de Python."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def _apply_window_icon_win(icon_path: Path, title: str = "KiwiTape") -> None:
+    """Aplica ICON_BIG y ICON_SMALL vía Win32 WM_SETICON para la barra de tareas, Alt+Tab y barra de título."""
+    if os.name != "nt" or not icon_path.exists():
+        return
+    try:
+        user32 = ctypes.windll.user32
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x00000010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+
+        user32.LoadImageW.restype = ctypes.c_void_p
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+
+        hicon_big = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
+        if not hicon_big:
+            hicon_big = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 48, 48, LR_LOADFROMFILE)
+        hicon_small = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+
+        for _ in range(40):
+            hwnd = user32.FindWindowW(None, title)
+            if hwnd:
+                if hicon_big:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+                if hicon_small:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+                return
+            time.sleep(0.1)
+    except Exception:
+        pass
+
+
+def _focus_existing_window_win(title: str = "KiwiTape") -> bool:
+    """Trae al frente una ventana de KiwiTape ya abierta en Windows."""
+    if os.name != "nt":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, title)
+        if hwnd:
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _show_fatal_error_dialog(message: str, log_path: Optional[Path] = None) -> None:
+    """Muestra un aviso nativo en Windows si ocurre un error fatal sin consola visible."""
+    if os.name == "nt" and (_is_windowless() or is_frozen()):
+        try:
+            detail = message
+            if log_path:
+                detail = f"{message}\n\nDetalle registrado en:\n{log_path}"
+            ctypes.windll.user32.MessageBoxW(0, detail, "KiwiTape — Error al iniciar", 0x10)
+        except Exception:
+            pass
+
+
+def _wait_until_server_ready(host: str, port: int, timeout_sec: float = 8.0) -> bool:
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if _is_kiwitape_running(host, port):
+            return True
+        time.sleep(0.12)
+    return False
+
+
 def main() -> None:
-    global _uvicorn_server
-    parser = argparse.ArgumentParser(description="KiwiTape Local Web App")
+    global _uvicorn_server, _desktop_window
+    log_path = _setup_windowless_logging()
+
+    parser = argparse.ArgumentParser(description="KiwiTape — Aplicación de escritorio y servidor local")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--open-browser", action="store_true")
-    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--headless", action="store_true", help="Ejecuta solo el servidor HTTP sin interfaz (CI/scripts)")
+    parser.add_argument("--browser", action="store_true", help="Abre KiwiTape en el navegador web en lugar de ventana nativa")
+    parser.add_argument("--open-browser", action="store_true", help="Alias retrocompatible de --browser")
+    parser.add_argument("--no-browser", action="store_true", help="Alias retrocompatible de --headless")
     parser.add_argument("--pick-folder", dest="pick_folder_dir", default=None)
     args = parser.parse_args()
 
@@ -402,38 +664,121 @@ def main() -> None:
         print(_run_native_folder_dialog(args.pick_folder_dir))
         return
 
-    # En modo ejecutable (.exe), abrir el navegador por defecto salvo que se pase --no-browser
-    should_open = (args.open_browser or is_frozen()) and not args.no_browser
+    headless_mode = bool(args.headless or args.no_browser)
+    browser_mode = bool(args.browser or args.open_browser) and not headless_mode
+    desktop_mode = not headless_mode and not browser_mode
 
-    # Si KiwiTape ya está abierto en el puerto preferido, solo abrir la pestaña
+    if desktop_mode or _is_windowless() or is_frozen():
+        _patch_windows_subprocesses()
+
+    # Si KiwiTape ya está ejecutándose en el puerto preferido, enfocar ventana o abrir pestaña
     if _is_kiwitape_running(args.host, args.port):
         url = f"http://{args.host}:{args.port}"
+        if desktop_mode and _focus_existing_window_win("KiwiTape"):
+            return
         print(f"KiwiTape ya está ejecutándose en {url}")
-        if should_open:
+        if not headless_mode:
             webbrowser.open(url)
         return
 
     port = _pick_free_port(args.host, args.port)
     url = f"http://{args.host}:{port}"
+
+    # Usar log_config=None cuando no hay consola para evitar crashes de Uvicorn con stdout=None
+    uvicorn_kwargs: Dict[str, Any] = {
+        "host": args.host,
+        "port": port,
+        "log_level": "warning",
+    }
+    if _is_windowless() or is_frozen() or desktop_mode:
+        uvicorn_kwargs["log_config"] = None
+
+    config = uvicorn.Config(app, **uvicorn_kwargs)
+    _uvicorn_server = uvicorn.Server(config)
+
+    # Modo headless (CI / smoke test / scripts)
+    if headless_mode:
+        print(f"KiwiTape iniciado en modo headless: {url}", flush=True)
+        _uvicorn_server.run()
+        return
+
+    # Modo ventana de escritorio nativa (pywebview / WebView2, sin ventana de CMD)
+    if desktop_mode:
+        server_thread = threading.Thread(target=_uvicorn_server.run, daemon=True, name="kiwitape-uvicorn")
+        server_thread.start()
+
+        if not _wait_until_server_ready(args.host, port, timeout_sec=8.0):
+            _show_fatal_error_dialog("El servidor local de KiwiTape tardó demasiado en responder.", log_path)
+            _uvicorn_server.should_exit = True
+            return
+
+        try:
+            _set_windows_app_id("KiwiTape.Desktop.App")
+            import webview  # type: ignore
+
+            storage_dir = APP_DIR / "cache" / "webview"
+            storage_dir.mkdir(parents=True, exist_ok=True)
+            icon_path = STATIC_DIR / "icons" / "kiwitape.ico"
+
+            _desktop_window = webview.create_window(
+                "KiwiTape",
+                f"{url}/?mode=desktop",
+                width=1240,
+                height=840,
+                min_size=(920, 620),
+                background_color="#11100f",
+                text_select=True,
+            )
+            if icon_path.exists() and _desktop_window is not None:
+                def _on_shown() -> None:
+                    threading.Thread(
+                        target=_apply_window_icon_win,
+                        args=(icon_path, "KiwiTape"),
+                        daemon=True,
+                    ).start()
+
+                try:
+                    _desktop_window.events.shown += _on_shown
+                except Exception:
+                    pass
+
+            start_kwargs: Dict[str, Any] = {
+                "private_mode": False,
+                "storage_path": str(storage_dir),
+            }
+            if os.name == "nt":
+                start_kwargs["gui"] = "edgechromium"
+            if icon_path.exists():
+                start_kwargs["icon"] = str(icon_path)
+
+            webview.start(**start_kwargs)
+            _desktop_window = None
+            _uvicorn_server.should_exit = True
+            server_thread.join(timeout=2.5)
+            return
+        except Exception as exc:
+            _desktop_window = None
+            print(f"[KiwiTape] No se pudo abrir ventana WebView2 ({exc}). Usando navegador como respaldo.", flush=True)
+            webbrowser.open(url)
+            try:
+                while server_thread.is_alive():
+                    server_thread.join(timeout=0.5)
+            except KeyboardInterrupt:
+                _uvicorn_server.should_exit = True
+            return
+
+    # Modo navegador web clásico (--browser)
     print(f"\n  KiwiTape iniciado en: {url}")
     print("  Cierra esta ventana o usa el botón 'Cerrar servidor' en la web para salir.\n")
 
-    if should_open:
-        def _open_when_ready() -> None:
-            for _ in range(40):
-                if _is_kiwitape_running(args.host, port):
-                    webbrowser.open(url)
-                    return
-                time.sleep(0.15)
-            webbrowser.open(url)
+    def _open_when_ready() -> None:
+        _wait_until_server_ready(args.host, port, timeout_sec=6.0)
+        webbrowser.open(url)
 
-        threading.Thread(target=_open_when_ready, daemon=True).start()
-
-    config = uvicorn.Config(app, host=args.host, port=port, log_level="warning")
-    _uvicorn_server = uvicorn.Server(config)
+    threading.Thread(target=_open_when_ready, daemon=True).start()
     _uvicorn_server.run()
 
-    if _shutdown_requested:
+    if _shutdown_requested and not _is_windowless():
         print("\n  Servidor cerrado: Puedes cerrar esta ventana (Cierre automático en 15 segundos)\n", flush=True)
         try:
             time.sleep(15)
@@ -442,4 +787,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        log_f = _setup_windowless_logging()
+        traceback.print_exc()
+        _show_fatal_error_dialog(f"Ocurrió un error inesperado: {exc}", log_f)
+        raise

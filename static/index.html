@@ -53,6 +53,7 @@
           id="btn-kofi"
           class="btn btn-kofi btn-sm"
           href="https://ko-fi.com/kiwiaburto"
+          data-external="true"
           target="_blank"
           rel="noopener noreferrer"
           title="Apoya el desarrollo de KiwiTape en Ko-fi"
@@ -101,10 +102,41 @@
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 YouTube
               </button>
-              <button class="tab-btn" data-tab="local" id="tab-local" role="tab" type="button">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                Carpeta local
+              <button class="tab-btn" data-tab="spotify" id="tab-spotify" role="tab" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <path d="M8 14.5c2.5-.8 5.5-.6 7.8.6"></path>
+                  <path d="M7.2 11.7c3-.9 6.7-.7 9.5.8"></path>
+                  <path d="M6.8 8.9c3.5-1 7.8-.8 11 .9"></path>
+                </svg>
+                Spotify
               </button>
+              <div class="tab-item">
+                <button class="tab-btn" data-tab="local" id="tab-local" role="tab" type="button">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  Carpeta local
+                </button>
+                <span class="info-tip">
+                  <button
+                    class="info-tip-btn"
+                    id="btn-info-local"
+                    type="button"
+                    aria-label="¿Para qué sirve Carpeta local?"
+                    aria-expanded="false"
+                    aria-controls="popover-info-local"
+                  >
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <line x1="12" y1="16" x2="12" y2="12"></line>
+                      <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                    </svg>
+                  </button>
+                  <div class="info-popover" id="popover-info-local" role="tooltip">
+                    <strong>¿Para qué sirve Carpeta local?</strong>
+                    <p>Si ya tienes archivos <code>.mp3</code> descargados en tu PC, esta opción analiza la carpeta para emparejar cada canción con sus metadatos oficiales (título, artista, álbum de estudio, año y portada 600×600) sin volver a descargar ni recodificar el audio.</p>
+                  </div>
+                </span>
+              </div>
             </div>
             <span class="tabs-caption">MP3 · Sin recodificar tags</span>
           </div>
@@ -144,11 +176,46 @@
               </div>
 
               <div class="field full">
-                <label class="checkbox-row">
-                  <input type="checkbox" id="yt-skip-duplicates" checked />
-                  <span>Omitir canciones con título duplicado en playlists de YouTube</span>
-                </label>
-                <small class="hint">Evita descargar múltiples copias de la misma canción cuando una playlist incluye versiones Single + Álbum con distinto ID.</small>
+                <div class="playlist-options-box">
+                  <div class="playlist-options-title">Opciones para playlists</div>
+                  <div class="playlist-options-list">
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="yt-skip-duplicates" checked />
+                      <span>Omitir canciones con título duplicado</span>
+                    </label>
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="yt-create-subfolder" checked />
+                      <span>Crear subcarpeta con el nombre de la playlist</span>
+                    </label>
+                    <div class="checkbox-with-info">
+                      <label class="checkbox-row">
+                        <input type="checkbox" id="yt-generate-m3u8" checked />
+                        <span>Generar archivo de playlist <code>.m3u8</code></span>
+                      </label>
+                      <span class="info-tip">
+                        <button
+                          class="info-tip-btn"
+                          id="btn-info-m3u8-yt"
+                          type="button"
+                          aria-label="¿Qué es un archivo .m3u8?"
+                          aria-expanded="false"
+                          aria-controls="popover-info-m3u8-yt"
+                        >
+                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="12" y1="16" x2="12" y2="12"></line>
+                            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                          </svg>
+                        </button>
+                        <div class="info-popover align-left pos-top" id="popover-info-m3u8-yt" role="tooltip">
+                          <strong>¿Qué es un archivo .m3u8?</strong>
+                          <p>Es una lista de reproducción universal que guarda el orden exacto de tus canciones junto a los MP3 (sin rutas absolutas de Windows). Al copiar la carpeta completa a tu celular o reproductor (Auxio, Musicolet, Poweramp, VLC, MusicBee), puedes cargar la playlist entera de inmediato sin que queden canciones sueltas.</p>
+                        </div>
+                      </span>
+                    </div>
+                  </div>
+                  <small class="hint">La subcarpeta y el archivo <code>.m3u8</code> se crean automáticamente solo cuando descargas una playlist (no en canciones sueltas).</small>
+                </div>
               </div>
             </div>
 
@@ -158,6 +225,90 @@
               </button>
               <button class="btn btn-secondary" id="btn-yt-download-only" type="button">
                 Solo descargar MP3
+              </button>
+            </div>
+          </div>
+
+          <!-- PESTAÑA SPOTIFY -->
+          <div id="panel-spotify" class="tab-panel hidden">
+            <div class="form-grid">
+              <div class="field full">
+                <label for="sp-url">URL de Spotify (playlist pública, álbum o canción)</label>
+                <input type="url" id="sp-url" placeholder="https://open.spotify.com/playlist/... o /album/... o /track/..." autocomplete="off" />
+                <small class="hint">
+                  Funciona sin iniciar sesión con <strong>playlists públicas</strong> (límite de <strong>100 canciones</strong> por playlist impuesto por la vista pública de Spotify). KiwiTape busca el equivalente de cada tema en YouTube Music para que puedas revisarlo antes de descargar.
+                </small>
+              </div>
+
+              <div class="field full">
+                <label for="sp-folder">Carpeta destino para guardar los MP3</label>
+                <div class="input-with-btn">
+                  <input type="text" id="sp-folder" placeholder="C:\Users\...\Musica" />
+                  <button class="btn btn-secondary" id="btn-pick-sp-folder" type="button">Explorar...</button>
+                </div>
+                <small class="hint">Se creará automáticamente si no existe.</small>
+              </div>
+
+              <div class="field">
+                <label for="sp-quality">Calidad MP3</label>
+                <select id="sp-quality">
+                  <option value="auto" selected>Auto (≥192k · Mejor VBR V0 disponible)</option>
+                  <option value="192">192 kbps (CBR)</option>
+                  <option value="256">256 kbps (CBR)</option>
+                  <option value="320">320 kbps (CBR máxima)</option>
+                </select>
+                <small class="hint">Auto usa el mejor audio de YouTube (VBR V0 ~220–320k).</small>
+              </div>
+
+              <div class="field">
+                <label for="sp-artist">Artista / OST <span class="opt-tag">Opcional</span></label>
+                <input type="text" id="sp-artist" placeholder="Ej: System Of A Down, Daft Punk..." />
+                <small class="hint">Activa el <strong>Modo Discografía oficial</strong> en iTunes al resolver metadatos.</small>
+              </div>
+
+              <div class="field full">
+                <div class="playlist-options-box">
+                  <div class="playlist-options-title">Opciones para playlists</div>
+                  <div class="playlist-options-list">
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="sp-create-subfolder" checked />
+                      <span>Crear subcarpeta con el nombre de la playlist</span>
+                    </label>
+                    <div class="checkbox-with-info">
+                      <label class="checkbox-row">
+                        <input type="checkbox" id="sp-generate-m3u8" checked />
+                        <span>Generar archivo de playlist <code>.m3u8</code></span>
+                      </label>
+                      <span class="info-tip">
+                        <button
+                          class="info-tip-btn"
+                          id="btn-info-m3u8-sp"
+                          type="button"
+                          aria-label="¿Qué es un archivo .m3u8?"
+                          aria-expanded="false"
+                          aria-controls="popover-info-m3u8-sp"
+                        >
+                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="12" y1="16" x2="12" y2="12"></line>
+                            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                          </svg>
+                        </button>
+                        <div class="info-popover align-left pos-top" id="popover-info-m3u8-sp" role="tooltip">
+                          <strong>¿Qué es un archivo .m3u8?</strong>
+                          <p>Guarda el orden exacto de la playlist de Spotify junto a los archivos MP3 descargados (sin rutas absolutas de Windows). Así al copiar la carpeta completa a tu celular o reproductor puedes cargar la playlist entera sin canciones sueltas.</p>
+                        </div>
+                      </span>
+                    </div>
+                  </div>
+                  <small class="hint">Los datos de Spotify también se usan como guía para emparejar los metadatos oficiales en el Paso 2.</small>
+                </div>
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button class="btn btn-primary btn-lg" id="btn-sp-match" type="button">
+                Buscar equivalentes en YouTube
               </button>
             </div>
           </div>
@@ -196,7 +347,17 @@
               <h3 id="progress-title">Procesando...</h3>
               <p id="progress-message" class="muted">Iniciando...</p>
             </div>
-            <span id="progress-pct" class="progress-pct">0%</span>
+            <div class="progress-head-right">
+              <span id="progress-pct" class="progress-pct">0%</span>
+              <button
+                id="btn-reset-progress"
+                class="btn btn-ghost btn-sm"
+                type="button"
+                title="Cancela la tarea actual y limpia el estado para ingresar otro enlace sin reiniciar KiwiTape"
+              >
+                Cancelar / Limpiar
+              </button>
+            </div>
           </div>
           <div class="progress-bar-track">
             <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -233,6 +394,40 @@
               <button class="pill pill-danger" data-filter="collision">Colisiones <span id="cnt-collision">0</span></button>
             </div>
             <input type="search" id="table-search" class="search-input" placeholder="Filtrar título, artista o álbum... (/)" />
+          </div>
+
+          <div class="m3u8-review-bar">
+            <div class="checkbox-with-info">
+              <label class="checkbox-row checkbox-sm">
+                <input type="checkbox" id="review-gen-m3u8" />
+                <span>Generar archivo de playlist <code>.m3u8</code> al aplicar</span>
+              </label>
+              <span class="info-tip">
+                <button
+                  class="info-tip-btn"
+                  id="btn-info-m3u8-review"
+                  type="button"
+                  aria-label="¿Qué es un archivo .m3u8?"
+                  aria-expanded="false"
+                  aria-controls="popover-info-m3u8-review"
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" y1="16" x2="12" y2="12"></line>
+                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                  </svg>
+                </button>
+                <div class="info-popover align-left" id="popover-info-m3u8-review" role="tooltip">
+                  <strong>Archivo de playlist .m3u8</strong>
+                  <p>Se guarda dentro de la misma carpeta con los nombres finales ya renombrados (<code>Título.mp3</code>) en UTF-8 sin BOM. Copia la carpeta completa a tu celular o reproductor para cargar toda la lista en orden.</p>
+                </div>
+              </span>
+            </div>
+            <div id="review-m3u8-name-wrap" class="m3u8-name-wrap hidden">
+              <label for="review-playlist-name">Nombre:</label>
+              <input type="text" id="review-playlist-name" placeholder="Nombre de la playlist" />
+              <span class="m3u8-ext">.m3u8</span>
+            </div>
           </div>
         </div>
 
@@ -297,7 +492,12 @@
             <div id="result-albums-chips" class="album-chips"></div>
           </div>
 
-          <div class="result-tip">
+          <div id="result-m3u8-box" class="result-m3u8 hidden">
+            <strong>✓ Playlist generada:</strong> <code id="result-m3u8-filename"></code>
+            <span id="result-m3u8-count" class="muted"></span>
+          </div>
+
+          <div class="result-tip" id="result-tip">
             <strong>Tip para Auxio (Android):</strong> al copiar la carpeta al celular, abre Auxio y pulsa <em>Actualizar / Reindexar biblioteca</em> para ver todas las portadas y álbumes agrupados correctamente.
           </div>
 
@@ -308,7 +508,7 @@
 
           <div class="result-support">
             <span class="muted">¿KiwiTape te ahorró tiempo?</span>
-            <a href="https://ko-fi.com/kiwiaburto" target="_blank" rel="noopener noreferrer">Apoya el proyecto en Ko-fi →</a>
+            <a href="https://ko-fi.com/kiwiaburto" data-external="true" target="_blank" rel="noopener noreferrer">Apoya el proyecto en Ko-fi →</a>
           </div>
         </div>
       </section>
@@ -376,6 +576,47 @@
         <button class="btn btn-primary" id="btn-choice-single" type="button">Solo esta canción</button>
         <button class="btn btn-secondary" id="btn-choice-playlist" type="button">Mix completo</button>
         <button class="btn btn-ghost" id="btn-choice-cancel" type="button">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIRMACIÓN SPOTIFY -> YOUTUBE ==================== -->
+  <div id="modal-spotify-match" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sp-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-sp-title">Equivalentes en YouTube</h3>
+          <p id="modal-sp-sub" class="muted"></p>
+        </div>
+        <button class="btn-icon" id="btn-close-sp-modal" type="button" aria-label="Cerrar">✕</button>
+      </div>
+
+      <div id="sp-limit-banner" class="banner-inline-warn hidden">
+        <strong>Límite público de Spotify (100 canciones):</strong> se cargaron las primeras 100 pistas de esta playlist.
+      </div>
+
+      <div class="sp-match-toolbar">
+        <div class="sp-toolbar-btns">
+          <button class="btn btn-ghost btn-sm" id="btn-sp-sel-all" type="button">Todas las encontradas</button>
+          <button class="btn btn-ghost btn-sm" id="btn-sp-sel-high" type="button">Solo exactas</button>
+          <button class="btn btn-ghost btn-sm" id="btn-sp-sel-none" type="button">Ninguna</button>
+        </div>
+        <input type="search" id="sp-match-search" class="search-input" placeholder="Filtrar canción o artista..." />
+      </div>
+
+      <div id="sp-match-list" class="sp-match-list"></div>
+
+      <div class="modal-footer sp-modal-footer">
+        <div class="sp-footer-info muted" id="sp-footer-info">0 canciones seleccionadas</div>
+        <div class="sp-footer-actions">
+          <button class="btn btn-ghost" id="btn-sp-cancel" type="button">Cancelar</button>
+          <button class="btn btn-secondary" id="btn-sp-download-only" type="button">
+            Solo descargar MP3 <span class="btn-count">(<span id="sp-sel-count-only">0</span>)</span>
+          </button>
+          <button class="btn btn-primary" id="btn-sp-download-resolve" type="button">
+            Descargar y buscar metadatos <span class="btn-count">(<span id="sp-sel-count">0</span>)</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
