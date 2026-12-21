@@ -2,8 +2,8 @@
 fastapi>=0.115.0
 uvicorn>=0.23.0
 
-# Descarga de canciones y playlists desde YouTube (requiere FFmpeg para convertir a MP3)
-yt-dlp>=2025.1.1
+# Descarga de canciones y playlists desde YouTube (incluye yt-dlp-ejs para retos JS + FFmpeg para MP3)
+yt-dlp[default]>=2026.12.12
 
 # Lectura/escritura de etiquetas ID3v2.3 sin recodificar audio y procesamiento de portadas 600x600
 mutagen>=1.47.0

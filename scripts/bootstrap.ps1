@@ -96,6 +96,32 @@ function Ensure-PortableFFmpeg {
     }
 }
 
+function Ensure-PortableDeno {
+    $denoExe = Join-Path $BinDir "deno.exe"
+    if ((Test-Path -LiteralPath $denoExe) -or (Get-Command deno -ErrorAction SilentlyContinue) -or (Get-Command node -ErrorAction SilentlyContinue)) {
+        return
+    }
+    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
+    $tmpDir = Join-Path $ToolsDir "deno_tmp"
+    if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+
+    $zipPath = Join-Path $tmpDir "deno.zip"
+    $denoUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+    Write-Host "[KiwiTape] Descargando runtime JS portable (Deno) en bin\ para evitar bloqueos 403 de YouTube..."
+    try {
+        Invoke-WebRequest -Uri $denoUrl -OutFile $zipPath -UseBasicParsing
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $tmpDir -Force
+        $foundDeno = Get-ChildItem -LiteralPath $tmpDir -Filter "deno.exe" -Recurse | Select-Object -First 1
+        if ($foundDeno) { Copy-Item -LiteralPath $foundDeno.FullName -Destination $denoExe -Force }
+        Write-Host "[KiwiTape] Deno portable listo en bin\."
+    } catch {
+        Write-Warning "[KiwiTape] No se pudo descargar Deno automaticamente: $_"
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 if ($NeedPython) {
     Ensure-PortablePythonAndDeps
 }
@@ -103,3 +129,5 @@ if ($NeedPython) {
 if ($NeedFFmpeg) {
     Ensure-PortableFFmpeg
 }
+
+Ensure-PortableDeno

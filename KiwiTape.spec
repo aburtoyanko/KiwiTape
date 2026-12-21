@@ -8,6 +8,7 @@ block_cipher = None
 datas = [
     ("static", "static"),
     *collect_data_files("ytmusicapi"),
+    *collect_data_files("yt_dlp_ejs"),
     *collect_data_files("certifi"),
 ]
 
@@ -19,6 +20,7 @@ hiddenimports = [
     *collect_submodules("mutagen"),
     *collect_submodules("ytmusicapi"),
     "yt_dlp",
+    *collect_submodules("yt_dlp_ejs"),
     "PIL",
     "PIL._imaging",
     "rapidfuzz",

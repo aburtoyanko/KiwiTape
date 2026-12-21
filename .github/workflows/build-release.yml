@@ -37,7 +37,7 @@ jobs:
         run: |
           pyinstaller --clean --noconfirm KiwiTape.spec
 
-      - name: Bundle portable FFmpeg (ffmpeg.exe + ffprobe.exe)
+      - name: Bundle portable FFmpeg & Deno (ffmpeg.exe + ffprobe.exe + deno.exe)
         shell: pwsh
         run: |
           $binDir = "dist\KiwiTape\bin"
@@ -50,6 +50,11 @@ jobs:
           $fp = Get-ChildItem -Path $tmp -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
           Copy-Item $ff.FullName -Destination "$binDir\ffmpeg.exe" -Force
           Copy-Item $fp.FullName -Destination "$binDir\ffprobe.exe" -Force
+          # Deno portable para resolver retos JS (EJS) de YouTube sin HTTP 403
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile "$tmp\deno.zip" -UseBasicParsing
+          Expand-Archive -Path "$tmp\deno.zip" -DestinationPath "$tmp\deno" -Force
+          $dn = Get-ChildItem -Path "$tmp\deno" -Filter "deno.exe" -Recurse | Select-Object -First 1
+          if ($dn) { Copy-Item $dn.FullName -Destination "$binDir\deno.exe" -Force }
           Copy-Item "README.md" -Destination "dist\KiwiTape\README.md" -Force
           Remove-Item $tmp -Recurse -Force
 

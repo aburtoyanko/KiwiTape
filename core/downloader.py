@@ -69,6 +69,52 @@ def _norm_playlist_title(title: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def find_js_runtimes() -> Dict[str, Dict[str, str]]:
+    """Detecta runtimes JS (deno/node/bun/quickjs) para resolver retos EJS de YouTube y evitar HTTP 403."""
+    runtimes: Dict[str, Dict[str, str]] = {}
+    local_bin = BASE_DIR / "bin"
+
+    # 1. Deno (preferido por yt-dlp): bin\deno.exe portable -> PATH -> rutas comunes Windows
+    deno_candidates: List[Path] = [local_bin / "deno.exe"]
+    found_deno = shutil.which("deno")
+    if found_deno:
+        deno_candidates.append(Path(found_deno))
+    deno_candidates.extend(
+        [
+            Path(os.environ.get("USERPROFILE", "")) / ".deno" / "bin" / "deno.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / "deno.exe",
+            Path(os.environ.get("USERPROFILE", "")) / "scoop" / "shims" / "deno.exe",
+        ]
+    )
+    for c in deno_candidates:
+        if c.exists():
+            runtimes["deno"] = {"path": str(c)}
+            break
+
+    # 2. Node.js (respaldo muy común en Windows)
+    node_candidates: List[Path] = [local_bin / "node.exe"]
+    found_node = shutil.which("node")
+    if found_node:
+        node_candidates.append(Path(found_node))
+    node_candidates.append(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs" / "node.exe")
+    for c in node_candidates:
+        if c.exists():
+            runtimes["node"] = {"path": str(c)}
+            break
+
+    # 3. Otros runtimes soportados por yt-dlp si existen en PATH o bin\
+    for name, exe in (("bun", "bun.exe"), ("quickjs", "qjs.exe")):
+        local_exe = local_bin / exe
+        if local_exe.exists():
+            runtimes[name] = {"path": str(local_exe)}
+        else:
+            found = shutil.which(exe.replace(".exe", ""))
+            if found:
+                runtimes[name] = {"path": found}
+
+    return runtimes
+
+
 def find_ffmpeg_dir() -> Optional[str]:
     """Localiza ffmpeg de forma portable en cualquier PC Windows."""
     # 1. Carpeta local bin/ junto al proyecto (portabilidad total)
@@ -167,6 +213,8 @@ def download_youtube_to_mp3(
 
     job.emit("progress", {"progress": 2, "message": "Analizando URL de YouTube..."})
 
+    js_runtimes = find_js_runtimes()
+
     # Pre-inspección rápida (extract_flat) para conocer el total y opcionalmente filtrar duplicados
     total_items = 1
     playlist_title = ""
@@ -179,6 +227,8 @@ def download_youtube_to_mp3(
             "extract_flat": "in_playlist",
             "ignoreerrors": True,
             "noplaylist": bool(no_playlist),
+            "js_runtimes": js_runtimes,
+            "remote_components": {"ejs:github"},
         }
         with yt_dlp.YoutubeDL(probe_opts) as probe:
             info = probe.extract_info(url, download=False)
@@ -326,6 +376,10 @@ def download_youtube_to_mp3(
         "noplaylist": bool(no_playlist),
         "nooverwrites": False,
         "continuedl": True,
+        "retries": 3,
+        "fragment_retries": 3,
+        "js_runtimes": js_runtimes,
+        "remote_components": {"ejs:github"},
         "quiet": True,
         "no_warnings": True,
         "progress_hooks": [progress_hook],
