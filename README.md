@@ -9,10 +9,21 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-GPLv3-3ea86d?style=flat-square" alt="Licencia GPLv3" /></a>
   <a href="https://ko-fi.com/kiwiaburto"><img src="https://img.shields.io/badge/Apoyar_en-Ko--fi-e09132?style=flat-square&logo=ko-fi&logoColor=white" alt="Apoyar en Ko-fi" /></a>
 </p>
 
 > *Anteriormente conocida como `DownloadP3`.* **No necesitas instalar Python manualmente para usarla en Windows.**
+
+## Capturas
+
+<p align="center">
+  <img src="docs/screenshot-origin-dark.png" alt="KiwiTape — Paso 1: Origen (tema oscuro Consola Analógica)" width="900" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshot-review-light.png" alt="KiwiTape — Paso 2: Revisión previa con portadas 600×600 (tema claro Catálogo Discográfico)" width="900" />
+</p>
 
 ---
 
@@ -116,6 +127,12 @@ py main.py --open-browser
 ### Publicar una nueva versión con `KiwiTape.exe` automáticamente (GitHub Actions)
 El repositorio incluye `KiwiTape.spec` y el workflow `.github/workflows/build-release.yml`. Para generar y publicar automáticamente **`KiwiTape-Windows.zip`** (con `KiwiTape.exe` + `ffmpeg.exe` + `ffprobe.exe` probados en Windows):
 - Crea un tag con formato `v*` (por ejemplo `v1.1.0`) desde GitHub (**Releases → Draft a new release → Choose a tag: `v1.1.0` → Publish**) o ejecuta manualmente **Actions → Build Windows Release → Run workflow**.
+
+---
+
+## Licencia
+
+Distribuido bajo la licencia **GNU General Public License v3.0 (GPLv3)**. Consulta el archivo [LICENSE](LICENSE) para más detalles.
 
 ---
 
