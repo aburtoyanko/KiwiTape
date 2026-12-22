@@ -32,9 +32,7 @@
 ### Opción 1 — Ejecutable listo (`KiwiTape.exe`, recomendado para usuarios finales)
 1. Ve a la pestaña **Releases** de este repositorio y descarga **`KiwiTape-Windows.zip`**.
 2. Descomprime el ZIP y haz doble clic en **`KiwiTape.exe`**.
-   - Ya incluye Python 3.12, todas las librerías, **FFmpeg** y **Deno** integrados.
-   - Se abre directamente en su **propia ventana de escritorio nativa** (sin ventana negra de CMD) y al cerrarla el servidor local se detiene automáticamente.
-   - *(Si prefieres abrirlo en tu navegador habitual, puedes ejecutar `KiwiTape.exe --browser`).*
+   - Se abre directamente en su **propia ventana de escritorio nativa** y al cerrarla el servidor local se detiene automáticamente.
    - *(Si Windows SmartScreen muestra un aviso porque el `.exe` no tiene firma comercial, pulsa **Más información → Ejecutar de todas formas**).*
 
 ### Opción 2 — Desde el código fuente con auto-instalación portable (`.bat`)
