@@ -1955,7 +1955,7 @@ select option {
   }
 }
 
-/* ==================== MODAL KIWISYNC (WI-FI QR) ==================== */
+/* ==================== MODAL ENVÍO WI-FI (QR) ==================== */
 .modal-lan {
   max-width: 760px;
 }
@@ -1993,7 +1993,7 @@ select option {
 }
 
 .lan-qr-card svg,
-.kiwisync-qr-svg {
+.lansync-qr-svg {
   width: 100%;
   height: 100%;
   display: block;

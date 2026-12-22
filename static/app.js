@@ -1040,7 +1040,7 @@ async function runSpotifyBatchDownload(andResolve) {
   }
 }
 
-/* ==================== KIWISYNC V1: ENVÍO WI-FI LOCAL (QR) ==================== */
+/* ==================== ENVÍO WI-FI LOCAL (QR) ==================== */
 function formatBytesMB(bytes) {
   const b = Number(bytes) || 0;
   if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
@@ -1083,8 +1083,8 @@ function updateLanSyncStatusUI(st) {
   const sentBytes = Number(st.bytes_sent || 0);
 
   if (s === "waiting") {
-    txt.textContent = "Esperando escaneo desde KiwiDeck...";
-    det.textContent = "Abre KiwiDeck en tu Android y escanea el código QR (misma red Wi-Fi).";
+    txt.textContent = "Esperando escaneo desde el teléfono...";
+    det.textContent = "Escanea el código QR desde tu reproductor móvil en la misma red Wi-Fi.";
     progWrap?.classList.add("hidden");
   } else if (s === "connected") {
     txt.textContent = "Dispositivo conectado";
@@ -1720,7 +1720,7 @@ function bindEvents() {
     openLanSyncModal(state.folder);
   });
 
-  // Controles del modal KiwiSync (Wi-Fi QR)
+  // Controles del modal de envío Wi-Fi (QR)
   $("#btn-close-lan-modal")?.addEventListener("click", stopAndCloseLanSyncModal);
   $("#btn-lan-stop")?.addEventListener("click", stopAndCloseLanSyncModal);
   $("#modal-lan-sync")?.addEventListener("click", (e) => {

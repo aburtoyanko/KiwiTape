@@ -48,7 +48,7 @@ ALLOWED_EXTERNAL_URLS = {
     "https://github.com/aburtoyanko/KiwiTape",
 }
 
-app = FastAPI(title="KiwiTape", version="1.2.0")
+app = FastAPI(title="KiwiTape", version="1.3.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
@@ -206,7 +206,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app": "KiwiTape",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "ffmpeg_ready": bool(ff),
     }
 
@@ -498,7 +498,7 @@ def cover_preview(
 
 @app.post("/api/lan-sync/start")
 def start_lan_sync(req: LanSyncStartRequest) -> Dict[str, Any]:
-    """Inicia un micro-servidor HTTPS temporal de solo lectura (KiwiSync v1) para la carpeta indicada."""
+    """Inicia un micro-servidor HTTPS temporal de solo lectura para envío local por Wi-Fi."""
     try:
         return lan_sync.start(req.folder, preferred_ip=req.preferred_ip)
     except ValueError as exc:

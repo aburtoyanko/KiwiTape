@@ -336,7 +336,7 @@
               <button class="btn btn-primary btn-lg" id="btn-local-resolve" type="button">
                 Buscar metadatos (Dry-Run)
               </button>
-              <button class="btn btn-secondary" id="btn-wifi-send-local" type="button" title="Comparte esta carpeta por Wi-Fi local (HTTPS + QR) hacia KiwiDeck">
+              <button class="btn btn-secondary" id="btn-wifi-send-local" type="button" title="Comparte esta carpeta por Wi-Fi local (HTTPS + QR) hacia tu teléfono">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
                   <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
@@ -639,12 +639,12 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: ENVIAR POR WI-FI (KIWISYNC V1) ==================== -->
+  <!-- ==================== MODAL: ENVIAR POR WI-FI (LAN SYNC) ==================== -->
   <div id="modal-lan-sync" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-lan-title">
     <div class="modal modal-lan">
       <div class="modal-header">
         <div>
-          <h3 id="modal-lan-title">Enviar por Wi-Fi (KiwiSync v1)</h3>
+          <h3 id="modal-lan-title">Enviar por Wi-Fi</h3>
           <p id="modal-lan-sub" class="muted">Preparando sesión segura...</p>
         </div>
         <button class="btn-icon" id="btn-close-lan-modal" type="button" aria-label="Detener y cerrar">✕</button>
@@ -653,7 +653,7 @@
       <div class="lan-sync-body">
         <div class="lan-sync-grid">
           <div class="lan-qr-col">
-            <div class="lan-qr-card" id="lan-qr-box" aria-label="Código QR KiwiSync">
+            <div class="lan-qr-card" id="lan-qr-box" aria-label="Código QR de transferencia Wi-Fi">
               <span class="muted">Generando QR...</span>
             </div>
             <div class="lan-sec-badges">
@@ -666,7 +666,7 @@
             <div class="lan-status-box">
               <div class="lan-status-row">
                 <span id="lan-status-led" class="lan-led waiting"></span>
-                <strong id="lan-status-text">Esperando escaneo desde KiwiDeck...</strong>
+                <strong id="lan-status-text">Esperando escaneo desde el teléfono...</strong>
               </div>
               <div id="lan-status-detail" class="lan-status-detail muted">
                 Escanea el código QR con tu celular en la misma red Wi-Fi.

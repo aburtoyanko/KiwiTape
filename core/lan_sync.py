@@ -1,4 +1,4 @@
-"""Emisor LAN Zero-Trust para el protocolo abierto KiwiSync v1 (solo lectura, HTTPS efímero + QR SVG)."""
+"""Emisor LAN Zero-Trust para transferencia local de audio por Wi-Fi (solo lectura, HTTPS efímero + QR SVG)."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-KIWISYNC_PROTO = "kiwisync"
-KIWISYNC_VERSION = 1
+LAN_SYNC_PROTO = "lan-sync"
+LAN_SYNC_VERSION = 1
 DEFAULT_PORT_START = 8790
 DEFAULT_PORT_END = 8809  # rango inclusivo 8790..8809
 IDLE_TIMEOUT_SEC = 600  # 10 minutos
@@ -142,8 +142,8 @@ def _generate_ephemeral_tls(lan_ips: List[str]) -> Tuple[ssl.SSLContext, str]:
 
     subject = issuer = x509.Name(
         [
-            x509.NameAttribute(NameOID.COMMON_NAME, "KiwiSync"),
-            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "KiwiTape"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "LAN Audio Sync"),
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Local Network"),
         ]
     )
 
@@ -184,7 +184,7 @@ def _generate_ephemeral_tls(lan_ips: List[str]) -> Tuple[ssl.SSLContext, str]:
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     # Python ssl.load_cert_chain exige ruta temporal: cargar en RAM y borrar/sobrescribir de inmediato
-    with tempfile.TemporaryDirectory(prefix="kiwisync_tls_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="lansync_tls_") as tmp_dir:
         cert_file = Path(tmp_dir) / "cert.pem"
         key_file = Path(tmp_dir) / "key.pem"
         cert_file.write_bytes(cert_pem)
@@ -284,7 +284,7 @@ def build_qr_svg(payload: Dict[str, Any]) -> str:
         buf,
         kind="svg",
         xmldecl=False,
-        svgclass="kiwisync-qr-svg",
+        svgclass="lansync-qr-svg",
         omitsize=True,
         border=4,
         dark="#111111",
@@ -296,7 +296,7 @@ def build_qr_svg(payload: Dict[str, Any]) -> str:
 def diagnose_windows_firewall(port: int) -> Dict[str, Any]:
     """Diagnóstico rápido de solo lectura sobre el perfil de red de Windows (sin permisos admin)."""
     admin_cmd = (
-        f'netsh advfirewall firewall add rule name="KiwiTape KiwiSync" '
+        f'netsh advfirewall firewall add rule name="LAN Audio Sync" '
         f"dir=in action=allow protocol=TCP localport={port} profile=private"
     )
     result: Dict[str, Any] = {
@@ -344,7 +344,7 @@ def diagnose_windows_firewall(port: int) -> Dict[str, Any]:
             if is_public:
                 result["warning"] = (
                     "Tu red Wi-Fi actual está configurada como «Pública» en Windows. "
-                    "Si KiwiDeck no logra conectar, cámbiala a «Red privada» en Configuración de Windows "
+                    "Si el teléfono no logra conectar, cámbiala a «Red privada» en Configuración de Windows "
                     "o permite el puerto en el Firewall."
                 )
     except Exception:
@@ -378,7 +378,7 @@ def _parse_byte_range(range_header: str, file_size: int) -> Optional[Tuple[int, 
     return start, min(end, file_size - 1)
 
 
-class _KiwiSyncHTTPServer(ThreadingHTTPServer):
+class _LanSyncHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
@@ -387,7 +387,7 @@ class _KiwiSyncHTTPServer(ThreadingHTTPServer):
         super().__init__(server_address, handler_cls)
 
 
-class _KiwiSyncHandler(BaseHTTPRequestHandler):
+class _LanSyncHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -532,12 +532,12 @@ class _KiwiSyncHandler(BaseHTTPRequestHandler):
 
 
 class LanSyncManager:
-    """Gestiona el ciclo de vida de una sesión efímera KiwiSync v1."""
+    """Gestiona el ciclo de vida de una sesión efímera de transferencia local por Wi-Fi."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._active = False
-        self._server: Optional[_KiwiSyncHTTPServer] = None
+        self._server: Optional[_LanSyncHTTPServer] = None
         self._server_thread: Optional[threading.Thread] = None
         self._watchdog_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -571,8 +571,8 @@ class LanSyncManager:
 
     def _build_qr_payload_locked(self) -> Dict[str, Any]:
         return {
-            "proto": KIWISYNC_PROTO,
-            "v": KIWISYNC_VERSION,
+            "proto": LAN_SYNC_PROTO,
+            "v": LAN_SYNC_VERSION,
             "session_id": self._session_id,
             "ip": self._selected_ip,
             "port": self._port,
@@ -600,11 +600,11 @@ class LanSyncManager:
         ssl_ctx, cert_sha256 = _generate_ephemeral_tls(ip_list)
         firewall = diagnose_windows_firewall(port)
 
-        session_id = f"ks_{secrets.token_hex(6)}"
+        session_id = f"ls_{secrets.token_hex(6)}"
         token = secrets.token_urlsafe(32)
         now = time.time()
 
-        server = _KiwiSyncHTTPServer(("0.0.0.0", port), _KiwiSyncHandler, self)
+        server = _LanSyncHTTPServer(("0.0.0.0", port), _LanSyncHandler, self)
         server.socket = ssl_ctx.wrap_socket(server.socket, server_side=True)
 
         with self._lock:
@@ -639,10 +639,10 @@ class LanSyncManager:
             qr_payload = self._build_qr_payload_locked()
             qr_svg = build_qr_svg(qr_payload)
 
-        srv_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.15}, daemon=True, name="kiwisync-lan")
+        srv_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.15}, daemon=True, name="lansync-server")
         srv_thread.start()
 
-        wd_thread = threading.Thread(target=self._watchdog_loop, args=(session_id,), daemon=True, name="kiwisync-watchdog")
+        wd_thread = threading.Thread(target=self._watchdog_loop, args=(session_id,), daemon=True, name="lansync-watchdog")
         wd_thread.start()
 
         with self._lock:
@@ -650,8 +650,8 @@ class LanSyncManager:
             self._watchdog_thread = wd_thread
             return {
                 "active": True,
-                "proto": KIWISYNC_PROTO,
-                "version": KIWISYNC_VERSION,
+                "proto": LAN_SYNC_PROTO,
+                "version": LAN_SYNC_VERSION,
                 "session_id": self._session_id,
                 "ip": self._selected_ip,
                 "available_ips": self._available_ips,
@@ -756,8 +756,8 @@ class LanSyncManager:
             if self._state == "waiting":
                 self._state = "connected"
             return {
-                "proto": KIWISYNC_PROTO,
-                "v": KIWISYNC_VERSION,
+                "proto": LAN_SYNC_PROTO,
+                "v": LAN_SYNC_VERSION,
                 "session_id": self._session_id,
                 "folder_name": self._folder_name,
                 "total_files": len(self._manifest_files),
