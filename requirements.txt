@@ -16,3 +16,7 @@ ytmusicapi>=1.8.0
 
 # Ventana de escritorio nativa sin consola CMD (Microsoft Edge WebView2 en Windows)
 pywebview>=5.3; sys_platform == "win32"
+
+# Emisor Wi-Fi local KiwiSync v1 (certificados TLS ECDSA P-256 efímeros y códigos QR SVG)
+cryptography>=43.0.0
+segno>=1.6.0

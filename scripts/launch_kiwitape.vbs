@@ -39,7 +39,7 @@ Next
 If pywPath <> "" Then
     Dim checkCode
     sh.CurrentDirectory = rootDir
-    checkCode = sh.Run("""" & pywPath & """ -c ""import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests, webview; from core.downloader import find_ffmpeg_dir; import sys; sys.exit(0 if find_ffmpeg_dir() else 1)""", 0, True)
+    checkCode = sh.Run("""" & pywPath & """ -c ""import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests, webview, cryptography, segno; from core.downloader import find_ffmpeg_dir; import sys; sys.exit(0 if find_ffmpeg_dir() else 1)""", 0, True)
     If checkCode = 0 Then
         sh.Run """" & pywPath & """ """ & rootDir & "\main.py""", 0, False
         WScript.Quit 0

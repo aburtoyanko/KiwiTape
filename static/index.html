@@ -336,6 +336,15 @@
               <button class="btn btn-primary btn-lg" id="btn-local-resolve" type="button">
                 Buscar metadatos (Dry-Run)
               </button>
+              <button class="btn btn-secondary" id="btn-wifi-send-local" type="button" title="Comparte esta carpeta por Wi-Fi local (HTTPS + QR) hacia KiwiDeck">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                  <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+                  <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                  <line x1="12" y1="20" x2="12.01" y2="20"></line>
+                </svg>
+                Enviar por Wi-Fi (QR)
+              </button>
             </div>
           </div>
         </div>
@@ -503,7 +512,16 @@
 
           <div class="actions-row">
             <button class="btn btn-primary btn-lg" id="btn-open-folder" type="button">Abrir carpeta en el Explorador</button>
-            <button class="btn btn-secondary" id="btn-new-session" type="button">Procesar otra playlist</button>
+            <button class="btn btn-secondary btn-lg" id="btn-wifi-send-result" type="button" title="Enviar esta carpeta al celular por Wi-Fi local con HTTPS y código QR">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                <line x1="12" y1="20" x2="12.01" y2="20"></line>
+              </svg>
+              Enviar por Wi-Fi (QR)
+            </button>
+            <button class="btn btn-ghost" id="btn-new-session" type="button">Procesar otra playlist</button>
           </div>
 
           <div class="result-support">
@@ -617,6 +635,89 @@
             Descargar y buscar metadatos <span class="btn-count">(<span id="sp-sel-count">0</span>)</span>
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ENVIAR POR WI-FI (KIWISYNC V1) ==================== -->
+  <div id="modal-lan-sync" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-lan-title">
+    <div class="modal modal-lan">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-lan-title">Enviar por Wi-Fi (KiwiSync v1)</h3>
+          <p id="modal-lan-sub" class="muted">Preparando sesión segura...</p>
+        </div>
+        <button class="btn-icon" id="btn-close-lan-modal" type="button" aria-label="Detener y cerrar">✕</button>
+      </div>
+
+      <div class="lan-sync-body">
+        <div class="lan-sync-grid">
+          <div class="lan-qr-col">
+            <div class="lan-qr-card" id="lan-qr-box" aria-label="Código QR KiwiSync">
+              <span class="muted">Generando QR...</span>
+            </div>
+            <div class="lan-sec-badges">
+              <span class="badge badge-ok">HTTPS · TLS Pinning</span>
+              <span class="badge badge-muted">Solo lectura</span>
+            </div>
+          </div>
+
+          <div class="lan-info-col">
+            <div class="lan-status-box">
+              <div class="lan-status-row">
+                <span id="lan-status-led" class="lan-led waiting"></span>
+                <strong id="lan-status-text">Esperando escaneo desde KiwiDeck...</strong>
+              </div>
+              <div id="lan-status-detail" class="lan-status-detail muted">
+                Escanea el código QR con tu celular en la misma red Wi-Fi.
+              </div>
+              <div id="lan-progress-wrap" class="lan-progress-wrap hidden">
+                <div class="progress-bar-track">
+                  <div id="lan-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+                </div>
+                <div id="lan-progress-meta" class="lan-progress-meta">0 / 0 archivos · 0 MB</div>
+              </div>
+              <div class="lan-timer-row">
+                <span class="muted">Cierre automático por inactividad:</span>
+                <code id="lan-countdown">10:00</code>
+              </div>
+            </div>
+
+            <div id="lan-ip-wrap" class="lan-ip-wrap hidden">
+              <label for="lan-ip-select">Interfaz de red (si usas VPN o WSL, elige tu Wi-Fi):</label>
+              <select id="lan-ip-select"></select>
+            </div>
+
+            <div id="lan-firewall-box" class="lan-firewall-box">
+              <div class="lan-fw-head">
+                <strong id="lan-fw-title">Firewall de Windows</strong>
+                <span id="lan-fw-cat" class="badge badge-muted">Comprobando...</span>
+              </div>
+              <p id="lan-fw-msg" class="lan-fw-msg">
+                Asegúrate de que el PC y el celular estén en la misma red Wi-Fi.
+              </p>
+              <div class="lan-fw-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-lan-copy-fw" type="button">
+                  Copiar comando Firewall (si el celular no conecta)
+                </button>
+              </div>
+            </div>
+
+            <details class="lan-tech-details">
+              <summary>Detalles técnicos de la sesión</summary>
+              <div class="lan-tech-grid">
+                <span>Dirección:</span> <code id="lan-tech-addr">—</code>
+                <span>Sesión:</span> <code id="lan-tech-session">—</code>
+                <span>TLS SHA-256:</span> <code id="lan-tech-cert">—</code>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="muted" style="font-size: 12px;">El servidor temporal se cierra automáticamente al cerrar esta ventana.</span>
+        <button class="btn btn-secondary" id="btn-lan-stop" type="button">Detener envío y cerrar</button>
       </div>
     </div>
   </div>

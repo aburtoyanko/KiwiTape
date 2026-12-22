@@ -40,7 +40,7 @@ rem 2. Verificar si Python existe y tiene todas las librerias necesarias
 if not defined PY_CMD (
     set "NEED_PYTHON=1"
 ) else (
-    "%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests, webview" >nul 2>&1
+    "%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests, webview, cryptography, segno" >nul 2>&1
     if errorlevel 1 set "NEED_PYTHON=1"
 )
 

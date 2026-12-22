@@ -16,6 +16,13 @@ const state = {
   pendingDownloadChoice: null,
   spotifyMatch: null,
   spotifyFilter: "",
+  lanSync: {
+    active: false,
+    pollTimer: null,
+    adminCmd: "",
+    totalFiles: 0,
+    totalBytes: 0,
+  },
   activeEventSource: null,
   busy: false,
   ffmpegReady: true,
@@ -1033,6 +1040,210 @@ async function runSpotifyBatchDownload(andResolve) {
   }
 }
 
+/* ==================== KIWISYNC V1: ENVÍO WI-FI LOCAL (QR) ==================== */
+function formatBytesMB(bytes) {
+  const b = Number(bytes) || 0;
+  if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+}
+
+function formatCountdown(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function stopLanSyncPolling() {
+  if (state.lanSync.pollTimer) {
+    clearInterval(state.lanSync.pollTimer);
+    state.lanSync.pollTimer = null;
+  }
+}
+
+function updateLanSyncStatusUI(st) {
+  const led = $("#lan-status-led");
+  const txt = $("#lan-status-text");
+  const det = $("#lan-status-detail");
+  const progWrap = $("#lan-progress-wrap");
+  const progFill = $("#lan-progress-fill");
+  const progMeta = $("#lan-progress-meta");
+  const countdown = $("#lan-countdown");
+
+  if (!led || !txt || !det) return;
+  const s = st.state || "stopped";
+  led.className = `lan-led ${s}`;
+  if (countdown) countdown.textContent = formatCountdown(st.remaining_sec);
+
+  const totalFiles = Number(st.total_files || state.lanSync.totalFiles || 0);
+  const sentFiles = Number(st.files_sent_count || 0);
+  const totalBytes = Number(st.total_bytes || state.lanSync.totalBytes || 0);
+  const sentBytes = Number(st.bytes_sent || 0);
+
+  if (s === "waiting") {
+    txt.textContent = "Esperando escaneo desde KiwiDeck...";
+    det.textContent = "Abre KiwiDeck en tu Android y escanea el código QR (misma red Wi-Fi).";
+    progWrap?.classList.add("hidden");
+  } else if (s === "connected") {
+    txt.textContent = "Dispositivo conectado";
+    det.textContent = `Cliente ${st.client_ip || "en LAN"} leyó el manifiesto. Comprobando canciones nuevas...`;
+    progWrap?.classList.remove("hidden");
+  } else if (s === "transferring") {
+    const doneAll = totalFiles > 0 && sentFiles >= totalFiles;
+    txt.textContent = doneAll ? "Transferencia completada" : "Transfiriendo música por Wi-Fi...";
+    det.textContent = doneAll
+      ? `Se enviaron ${sentFiles} de ${totalFiles} archivo(s) a ${st.client_ip || "tu celular"}.`
+      : `Enviando: ${st.current_file || "archivo..."} (${st.client_ip || "LAN"})`;
+    progWrap?.classList.remove("hidden");
+    const pct = totalFiles > 0 ? Math.min(100, Math.round((sentFiles / totalFiles) * 100)) : 0;
+    if (progFill) progFill.style.width = `${pct}%`;
+    if (progMeta) {
+      progMeta.textContent = `${sentFiles} / ${totalFiles} archivos · ${formatBytesMB(sentBytes)} / ${formatBytesMB(totalBytes)}`;
+    }
+  } else if (s === "expired") {
+    txt.textContent = "Sesión expirada";
+    det.textContent = st.stop_reason || "Se cerró automáticamente tras 10 minutos de inactividad.";
+    stopLanSyncPolling();
+    state.lanSync.active = false;
+  } else if (s === "revoked") {
+    txt.textContent = "Sesión revocada por seguridad";
+    det.textContent = st.stop_reason || "Demasiados intentos con token inválido.";
+    stopLanSyncPolling();
+    state.lanSync.active = false;
+  } else {
+    txt.textContent = "Sesión detenida";
+    det.textContent = "El puerto local ha sido liberado.";
+    stopLanSyncPolling();
+    state.lanSync.active = false;
+  }
+}
+
+async function pollLanSyncStatus() {
+  if (!state.lanSync.active) return;
+  try {
+    const r = await apiFetch("/api/lan-sync/status");
+    if (!r.ok) return;
+    const st = await r.json();
+    updateLanSyncStatusUI(st);
+  } catch {
+    // Ignorar fallo transitorio de polling
+  }
+}
+
+async function openLanSyncModal(folderPath) {
+  const folder = (folderPath || "").trim();
+  if (!folder) {
+    return toast("Selecciona primero una carpeta con archivos .mp3.", "err");
+  }
+
+  const modal = $("#modal-lan-sync");
+  modal.classList.remove("hidden");
+  const techDetails = modal.querySelector(".lan-tech-details");
+  if (techDetails) techDetails.open = false;
+  $("#modal-lan-sub").textContent = "Calculando hashes SHA-256 y generando certificado TLS efímero...";
+  $("#lan-qr-box").innerHTML = `<span class="muted" style="color:#535049;font-size:12.5px;">Generando QR...</span>`;
+  $("#lan-ip-wrap").classList.add("hidden");
+  $("#lan-progress-wrap").classList.add("hidden");
+  $("#lan-status-led").className = "lan-led waiting";
+  $("#lan-status-text").textContent = "Iniciando micro-servidor HTTPS...";
+  $("#lan-status-detail").textContent = "Preparando sesión de solo lectura en tu red Wi-Fi.";
+  $("#lan-countdown").textContent = "10:00";
+
+  try {
+    const r = await apiFetch("/api/lan-sync/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "No se pudo iniciar el envío por Wi-Fi.");
+
+    state.lanSync.active = true;
+    state.lanSync.totalFiles = d.total_files || 0;
+    state.lanSync.totalBytes = d.total_bytes || 0;
+    state.lanSync.adminCmd = d.firewall?.admin_cmd || "";
+
+    const plPart = d.playlist_count ? ` · ${d.playlist_count} .m3u8` : "";
+    $("#modal-lan-sub").textContent = `${d.folder_name} — ${d.audio_count} MP3${plPart} · ${formatBytesMB(d.total_bytes)}`;
+    $("#lan-qr-box").innerHTML = d.qr_svg;
+
+    // Selector de IP LAN (solo visible si hay más de una interfaz, ej. VPN o WSL)
+    const ips = Array.isArray(d.available_ips) ? d.available_ips : [];
+    const ipWrap = $("#lan-ip-wrap");
+    const ipSel = $("#lan-ip-select");
+    if (ips.length > 1 && ipWrap && ipSel) {
+      ipSel.innerHTML = ips
+        .map(
+          (item) =>
+            `<option value="${escapeHtml(item.ip)}" ${item.ip === d.ip ? "selected" : ""}>${escapeHtml(item.label)}</option>`
+        )
+        .join("");
+      ipWrap.classList.remove("hidden");
+    } else {
+      ipWrap?.classList.add("hidden");
+    }
+
+    // Diagnóstico de Firewall de Windows
+    const fw = d.firewall || {};
+    const fwBox = $("#lan-firewall-box");
+    const fwCat = $("#lan-fw-cat");
+    const fwMsg = $("#lan-fw-msg");
+    if (fw.is_public) {
+      fwBox.classList.add("is-warn");
+      fwCat.className = "badge badge-warn";
+      fwCat.textContent = fw.network_name ? `${fw.network_name} · Pública` : "Red Pública";
+      fwMsg.textContent = fw.warning;
+    } else {
+      fwBox.classList.remove("is-warn");
+      fwCat.className = "badge badge-ok";
+      fwCat.textContent = fw.network_name
+        ? `${fw.network_name} · ${fw.network_category || "Privada"}`
+        : `Red ${fw.network_category || "local"}`;
+      fwMsg.textContent =
+        "Asegúrate de que el celular esté en el mismo Wi-Fi. Si Windows pide permiso de Firewall, elige «Permitir en redes privadas».";
+    }
+
+    // Detalles técnicos
+    $("#lan-tech-addr").textContent = `https://${d.ip}:${d.port}`;
+    $("#lan-tech-session").textContent = d.session_id;
+    const fp = d.cert_sha256 || "";
+    $("#lan-tech-cert").textContent = fp.length > 16 ? `${fp.slice(0, 16)}…${fp.slice(-12)}` : fp;
+
+    updateLanSyncStatusUI({
+      active: true,
+      state: "waiting",
+      remaining_sec: d.remaining_sec || 600,
+      total_files: d.total_files,
+      total_bytes: d.total_bytes,
+      files_sent_count: 0,
+      bytes_sent: 0,
+    });
+
+    stopLanSyncPolling();
+    state.lanSync.pollTimer = setInterval(pollLanSyncStatus, 1200);
+  } catch (err) {
+    modal.classList.add("hidden");
+    state.lanSync.active = false;
+    toast(err.message, "err");
+  }
+}
+
+async function stopAndCloseLanSyncModal() {
+  stopLanSyncPolling();
+  const wasActive = state.lanSync.active;
+  state.lanSync.active = false;
+  $("#modal-lan-sync")?.classList.add("hidden");
+  if (wasActive) {
+    try {
+      await apiFetch("/api/lan-sync/stop", { method: "POST" });
+    } catch {
+      // Ignorar si el servidor ya está cerrando
+    }
+  }
+}
+
 /* ==================== STEP 2: REVIEW RENDERING ==================== */
 function getFilteredIndices() {
   const q = state.search.trim().toLowerCase();
@@ -1501,6 +1712,56 @@ function bindEvents() {
     });
   });
 
+  // Botones Enviar por Wi-Fi (QR) en Carpeta local y en Paso 3
+  $("#btn-wifi-send-local")?.addEventListener("click", () => {
+    openLanSyncModal($("#local-folder").value.trim());
+  });
+  $("#btn-wifi-send-result")?.addEventListener("click", () => {
+    openLanSyncModal(state.folder);
+  });
+
+  // Controles del modal KiwiSync (Wi-Fi QR)
+  $("#btn-close-lan-modal")?.addEventListener("click", stopAndCloseLanSyncModal);
+  $("#btn-lan-stop")?.addEventListener("click", stopAndCloseLanSyncModal);
+  $("#modal-lan-sync")?.addEventListener("click", (e) => {
+    if (e.target === $("#modal-lan-sync")) stopAndCloseLanSyncModal();
+  });
+  $("#lan-ip-select")?.addEventListener("change", async (e) => {
+    const nextIp = e.target.value;
+    try {
+      const r = await apiFetch("/api/lan-sync/select-ip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ip: nextIp }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "No se pudo cambiar la IP.");
+      $("#lan-qr-box").innerHTML = d.qr_svg;
+      $("#lan-tech-addr").textContent = `https://${d.ip}:${d.port}`;
+      toast(`Código QR actualizado a ${d.ip}.`, "info");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+  $("#btn-lan-copy-fw")?.addEventListener("click", async () => {
+    if (!state.lanSync.adminCmd) return;
+    try {
+      await navigator.clipboard.writeText(state.lanSync.adminCmd);
+      toast("Comando de Firewall copiado (ejecutar en PowerShell/CMD como Administrador si hace falta).", "ok");
+    } catch {
+      toast("No se pudo copiar al portapapeles.", "err");
+    }
+  });
+
+  // Apagar micro-servidor LAN si el usuario cierra la pestaña/ventana con el modal abierto
+  window.addEventListener("beforeunload", () => {
+    if (state.lanSync.active && SESSION_TOKEN) {
+      try {
+        navigator.sendBeacon(`/api/lan-sync/stop?token=${encodeURIComponent(SESSION_TOKEN)}`);
+      } catch {}
+    }
+  });
+
   // Control .m3u8 en Paso 2
   $("#review-gen-m3u8")?.addEventListener("change", (e) => {
     state.generateM3u8 = Boolean(e.target.checked);
@@ -1852,6 +2113,7 @@ function bindEvents() {
       if (!$("#modal-cover").classList.contains("hidden")) closeCoverModal();
       if (!$("#modal-playlist-choice").classList.contains("hidden")) closePlaylistChoiceModal();
       if ($("#modal-spotify-match") && !$("#modal-spotify-match").classList.contains("hidden")) closeSpotifyMatchModal();
+      if ($("#modal-lan-sync") && !$("#modal-lan-sync").classList.contains("hidden")) stopAndCloseLanSyncModal();
       return;
     }
     if (

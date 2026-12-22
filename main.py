@@ -32,6 +32,7 @@ from core.downloader import (
     validate_youtube_url,
 )
 from core.jobs import JobManager
+from core.lan_sync import LanSyncManager
 from core.metadata import manual_search, resolve_folder
 from core.paths import APP_DIR, RESOURCE_DIR, is_frozen
 from core.spotify import match_spotify_to_youtube, parse_spotify_url
@@ -51,6 +52,7 @@ app = FastAPI(title="KiwiTape", version="1.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
+lan_sync = LanSyncManager()
 _uvicorn_server: Optional[uvicorn.Server] = None
 _desktop_window: Any = None
 _shutdown_requested = False
@@ -158,6 +160,15 @@ class BatchDownloadRequest(BaseModel):
     is_playlist: bool = Field(default=True)
     create_playlist_subfolder: bool = Field(default=True)
     generate_m3u8_now: bool = Field(default=False)
+
+
+class LanSyncStartRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    preferred_ip: str = Field(default="")
+
+
+class LanSyncSelectIpRequest(BaseModel):
+    ip: str = Field(..., min_length=7)
 
 
 def _default_music_dir() -> str:
@@ -485,10 +496,40 @@ def cover_preview(
     )
 
 
+@app.post("/api/lan-sync/start")
+def start_lan_sync(req: LanSyncStartRequest) -> Dict[str, Any]:
+    """Inicia un micro-servidor HTTPS temporal de solo lectura (KiwiSync v1) para la carpeta indicada."""
+    try:
+        return lan_sync.start(req.folder, preferred_ip=req.preferred_ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo iniciar el envío por Wi-Fi: {exc}")
+
+
+@app.post("/api/lan-sync/select-ip")
+def select_lan_sync_ip(req: LanSyncSelectIpRequest) -> Dict[str, Any]:
+    try:
+        return lan_sync.select_ip(req.ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/lan-sync/status")
+def get_lan_sync_status() -> Dict[str, Any]:
+    return lan_sync.status()
+
+
+@app.post("/api/lan-sync/stop")
+def stop_lan_sync() -> Dict[str, Any]:
+    return lan_sync.stop()
+
+
 @app.post("/api/shutdown")
 def shutdown_server() -> Dict[str, Any]:
     global _shutdown_requested
     _shutdown_requested = True
+    lan_sync.stop()
 
     def _stop() -> None:
         time.sleep(0.35)
@@ -753,6 +794,7 @@ def main() -> None:
 
             webview.start(**start_kwargs)
             _desktop_window = None
+            lan_sync.stop()
             _uvicorn_server.should_exit = True
             server_thread.join(timeout=2.5)
             return

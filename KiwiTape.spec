@@ -8,6 +8,7 @@ block_cipher = None
 wv_datas, wv_bins, wv_hidden = collect_all("webview")
 pn_datas, pn_bins, pn_hidden = collect_all("pythonnet")
 cl_datas, cl_bins, cl_hidden = collect_all("clr_loader")
+cr_datas, cr_bins, cr_hidden = collect_all("cryptography")
 
 datas = [
     ("static", "static"),
@@ -17,12 +18,14 @@ datas = [
     *wv_datas,
     *pn_datas,
     *cl_datas,
+    *cr_datas,
 ]
 
 binaries = [
     *wv_bins,
     *pn_bins,
     *cl_bins,
+    *cr_bins,
 ]
 
 hiddenimports = [
@@ -37,11 +40,13 @@ hiddenimports = [
     "PIL",
     "PIL._imaging",
     "rapidfuzz",
+    "segno",
     "tkinter",
     "tkinter.filedialog",
     *wv_hidden,
     *pn_hidden,
     *cl_hidden,
+    *cr_hidden,
 ]
 
 a = Analysis(
