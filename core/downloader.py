@@ -10,11 +10,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-import yt_dlp
-
 from core.jobs import JobCancelledError, JobState
 from core.metadata import sanitize_filename
-from core.paths import APP_DIR
+from core.paths import APP_DIR, find_ffmpeg_dir
 from core.tagger import write_m3u8_playlist
 
 BASE_DIR = APP_DIR
@@ -115,31 +113,6 @@ def find_js_runtimes() -> Dict[str, Dict[str, str]]:
                 runtimes[name] = {"path": found}
 
     return runtimes
-
-
-def find_ffmpeg_dir() -> Optional[str]:
-    """Localiza ffmpeg de forma portable en cualquier PC Windows."""
-    # 1. Carpeta local bin/ junto al proyecto (portabilidad total)
-    local_bin = BASE_DIR / "bin"
-    if (local_bin / "ffmpeg.exe").exists():
-        return str(local_bin)
-
-    # 2. PATH del sistema
-    found = shutil.which("ffmpeg")
-    if found:
-        return str(Path(found).parent)
-
-    # 3. Rutas habituales en Windows
-    candidates = [
-        Path(r"C:\ffmpeg\bin"),
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links",
-        Path(os.environ.get("ProgramFiles", "")) / "ffmpeg" / "bin",
-        Path(os.environ.get("USERPROFILE", "")) / "scoop" / "shims",
-    ]
-    for c in candidates:
-        if (c / "ffmpeg.exe").exists():
-            return str(c)
-    return None
 
 
 def _build_quality_postprocessor(quality_mode: str) -> Dict[str, Any]:
@@ -243,6 +216,8 @@ def download_youtube_to_mp3(
             "js_runtimes": js_runtimes,
             "remote_components": {"ejs:github"},
         }
+        import yt_dlp
+
         with yt_dlp.YoutubeDL(probe_opts) as probe:
             info = probe.extract_info(url, download=False)
             if info:
@@ -422,6 +397,8 @@ def download_youtube_to_mp3(
         ydl_opts["playlist_items"] = playlist_items_spec
     if pp_args:
         ydl_opts["postprocessor_args"] = pp_args
+
+    import yt_dlp
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([url])
@@ -622,6 +599,8 @@ def download_youtube_batch(
         }
 
         try:
+            import yt_dlp
+
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([item["url"]])
         except JobCancelledError:

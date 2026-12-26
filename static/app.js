@@ -32,9 +32,7 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 const SESSION_TOKEN =
-  document.querySelector('meta[name="kiwitape-token"]')?.getAttribute("content") ||
-  document.querySelector('meta[name="dp3-token"]')?.getAttribute("content") ||
-  "";
+  document.querySelector('meta[name="kiwitape-token"]')?.getAttribute("content") || "";
 
 const IS_DESKTOP_MODE =
   new URLSearchParams(window.location.search).get("mode") === "desktop" ||
@@ -427,6 +425,95 @@ function markProgressResetNeeded() {
     resetBtn.textContent = "Limpiar e intentar otro enlace";
     resetBtn.className = "btn btn-secondary btn-sm";
   }
+}
+
+function resetToFreshOrigin() {
+  if (state.lanSync.active) {
+    stopAndCloseLanSyncModal();
+  }
+  closeEventSource();
+  closeAlternativesModal();
+  closeCoverModal();
+  closePlaylistChoiceModal();
+  closeSpotifyMatchModal();
+
+  // Reset de estado en memoria
+  state.folder = "";
+  state.artistHint = "";
+  state.playlistTitle = "";
+  state.isPlaylist = false;
+  state.generateM3u8 = false;
+  state.trackHints = null;
+  state.tracks = [];
+  state.filter = "all";
+  state.search = "";
+  state.spotifyMatch = null;
+  state.spotifyFilter = "";
+  state.pendingDownloadChoice = null;
+
+  // Limpiar Paso 1 (Origen)
+  ["#yt-url", "#yt-artist", "#sp-url", "#sp-artist", "#local-folder", "#local-artist"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.value = "";
+  });
+  const localStatus = $("#local-folder-status");
+  if (localStatus) {
+    localStatus.textContent = "Selecciona una carpeta para ver cuántos archivos .mp3 contiene.";
+    localStatus.className = "folder-status muted";
+  }
+  hideStep1Progress();
+  if ($("#progress-log")) $("#progress-log").innerHTML = "";
+  if ($("#progress-pct")) $("#progress-pct").textContent = "0%";
+  if ($("#progress-bar-fill")) $("#progress-bar-fill").style.width = "0%";
+
+  // Limpiar Paso 2 (Revisión) y panel de edición global
+  if ($("#tracks-tbody")) $("#tracks-tbody").innerHTML = "";
+  if ($("#review-folder-label")) $("#review-folder-label").textContent = "";
+  if ($("#table-search")) $("#table-search").value = "";
+  if ($("#review-playlist-name")) $("#review-playlist-name").value = "";
+  if ($("#review-gen-m3u8")) $("#review-gen-m3u8").checked = false;
+  $("#review-m3u8-name-wrap")?.classList.add("hidden");
+  $("#bulk-edit-bar")?.classList.add("hidden");
+  const bulkBtn = $("#btn-toggle-bulk-edit");
+  if (bulkBtn) {
+    bulkBtn.classList.remove("active");
+    bulkBtn.setAttribute("aria-expanded", "false");
+  }
+  ["#bulk-artist", "#bulk-album-artist", "#bulk-album", "#bulk-genre"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.value = "";
+  });
+  if ($("#bulk-sync-album-artist")) $("#bulk-sync-album-artist").checked = true;
+  ["#cnt-all", "#cnt-official", "#cnt-alerts", "#cnt-youtube", "#cnt-collision", "#apply-count", "#bulk-edit-count", "#bulk-apply-count"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.textContent = "0";
+  });
+  $("#btn-delete-duplicates")?.classList.add("hidden");
+
+  // Limpiar Paso 3 (Resultado)
+  $("#result-card")?.classList.add("hidden");
+  $("#apply-progress-card")?.classList.add("hidden");
+  if ($("#apply-progress-pct")) $("#apply-progress-pct").textContent = "0%";
+  if ($("#apply-progress-fill")) $("#apply-progress-fill").style.width = "0%";
+  if ($("#result-headline")) $("#result-headline").textContent = "0 / 0 archivos verificados OK";
+  if ($("#result-subtitle")) $("#result-subtitle").textContent = "";
+  if ($("#result-albums-chips")) $("#result-albums-chips").innerHTML = "";
+  if ($("#result-errors-list")) $("#result-errors-list").innerHTML = "";
+  $("#result-errors-box")?.classList.add("hidden");
+  $("#result-m3u8-box")?.classList.add("hidden");
+
+  // Deshabilitar pasos 2 y 3 y volver limpio a Origen (1)
+  const step2Btn = $("#step-btn-2");
+  const step3Btn = $("#step-btn-3");
+  if (step2Btn) {
+    step2Btn.disabled = true;
+    step2Btn.classList.remove("done", "active");
+  }
+  if (step3Btn) {
+    step3Btn.disabled = true;
+    step3Btn.classList.remove("done", "active");
+  }
+  goToStep(1);
 }
 
 async function resetStep1Session() {
@@ -1314,6 +1401,14 @@ function updateCountsAndFooter() {
   $("#cnt-collision").textContent = collisions;
   $("#apply-count").textContent = state.tracks.length;
 
+  const visibleCount = getFilteredIndices().length;
+  const bulkCountEl = $("#bulk-edit-count");
+  const bulkApplyCountEl = $("#bulk-apply-count");
+  const bulkApplyBtn = $("#btn-apply-bulk-edit");
+  if (bulkCountEl) bulkCountEl.textContent = visibleCount;
+  if (bulkApplyCountEl) bulkApplyCountEl.textContent = visibleCount;
+  if (bulkApplyBtn) bulkApplyBtn.disabled = visibleCount === 0;
+
   const extraDups = getExtraDuplicateIndices();
   const btnDups = $("#btn-delete-duplicates");
   if (extraDups.length > 0) {
@@ -1679,8 +1774,11 @@ function bindEvents() {
     });
   });
 
-  // Stepper navigation
-  $("#step-btn-1").addEventListener("click", () => !state.busy && goToStep(1));
+  // Stepper navigation: volver a "1 Origen" limpia toda la sesión (igual que "Procesar otra playlist")
+  $("#step-btn-1").addEventListener("click", () => {
+    if (state.busy) return;
+    resetToFreshOrigin();
+  });
   $("#step-btn-2").addEventListener("click", () => !state.busy && state.tracks.length && goToStep(2));
 
   // Folder pickers
@@ -1792,7 +1890,10 @@ function bindEvents() {
     renderReviewView();
   });
 
-  $("#btn-back-step-1").addEventListener("click", () => goToStep(1));
+  $("#btn-back-step-1").addEventListener("click", () => {
+    if (state.busy) return;
+    resetToFreshOrigin();
+  });
 
   $("#btn-delete-duplicates").addEventListener("click", () => {
     const idxs = getExtraDuplicateIndices();
@@ -1819,6 +1920,87 @@ function bindEvents() {
     recomputeDerived();
     renderReviewView();
     toast(`${idxs.length} pista(s) enviadas al álbum YouTube.`, "info");
+  });
+
+  // Edición global (Artista, Artista del álbum, Álbum, Género) sobre pistas visibles
+  const setBulkEditOpen = (open) => {
+    const bar = $("#bulk-edit-bar");
+    const btn = $("#btn-toggle-bulk-edit");
+    if (!bar || !btn) return;
+    bar.classList.toggle("hidden", !open);
+    btn.classList.toggle("active", open);
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      updateCountsAndFooter();
+      $("#bulk-album")?.focus();
+    }
+  };
+
+  const applyBulkEdit = () => {
+    const idxs = getFilteredIndices();
+    if (!idxs.length) {
+      return toast("No hay pistas visibles para modificar.", "err");
+    }
+    const artistVal = ($("#bulk-artist")?.value || "").trim();
+    const albumArtistVal = ($("#bulk-album-artist")?.value || "").trim();
+    const albumVal = ($("#bulk-album")?.value || "").trim();
+    const genreVal = ($("#bulk-genre")?.value || "").trim();
+    const syncAlbumArtist = Boolean($("#bulk-sync-album-artist")?.checked);
+
+    if (!artistVal && !albumArtistVal && !albumVal && !genreVal) {
+      return toast("Escribe al menos un campo (Artista, Artista del álbum, Álbum o Género).", "err");
+    }
+
+    idxs.forEach((idx) => {
+      const t = state.tracks[idx];
+      if (artistVal) {
+        t.artist = artistVal;
+        if (syncAlbumArtist && !albumArtistVal) {
+          t.album_artist = artistVal;
+        }
+      }
+      if (albumArtistVal) {
+        t.album_artist = albumArtistVal;
+      }
+      if (albumVal) {
+        t.album = albumVal;
+      }
+      if (genreVal) {
+        t.genre = genreVal;
+      }
+    });
+
+    recomputeDerived();
+    renderReviewView();
+
+    const changed = [];
+    if (artistVal) changed.push("Artista");
+    if (albumArtistVal || (artistVal && syncAlbumArtist)) changed.push("Artista del álbum");
+    if (albumVal) changed.push("Álbum");
+    if (genreVal) changed.push("Género");
+    toast(`Edición global aplicada (${changed.join(", ")}) en ${idxs.length} pista(s).`, "ok");
+  };
+
+  $("#btn-toggle-bulk-edit")?.addEventListener("click", () => {
+    const bar = $("#bulk-edit-bar");
+    setBulkEditOpen(bar ? bar.classList.contains("hidden") : false);
+  });
+  $("#btn-close-bulk-edit")?.addEventListener("click", () => setBulkEditOpen(false));
+  $("#btn-clear-bulk-edit")?.addEventListener("click", () => {
+    ["#bulk-artist", "#bulk-album-artist", "#bulk-album", "#bulk-genre"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.value = "";
+    });
+    $("#bulk-artist")?.focus();
+  });
+  $("#btn-apply-bulk-edit")?.addEventListener("click", applyBulkEdit);
+  ["#bulk-artist", "#bulk-album-artist", "#bulk-album", "#bulk-genre"].forEach((sel) => {
+    $(sel)?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyBulkEdit();
+      }
+    });
   });
 
   // Delegated inline editing & row buttons
@@ -1897,11 +2079,8 @@ function bindEvents() {
   });
 
   $("#btn-new-session").addEventListener("click", () => {
-    state.tracks = [];
-    $("#progress-card").classList.add("hidden");
-    $("#step-btn-2").disabled = true;
-    $("#step-btn-3").disabled = true;
-    goToStep(1);
+    if (state.busy) return;
+    resetToFreshOrigin();
   });
 
   // Modals

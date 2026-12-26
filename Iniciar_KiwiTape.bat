@@ -36,11 +36,11 @@ if not defined PY_CMD (
     if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\py.exe" set "PY_CMD=%LOCALAPPDATA%\Microsoft\WindowsApps\py.exe"
 )
 
-rem 2. Verificar si Python existe y tiene todas las librerias necesarias
+rem 2. Verificar rapidamente (sin importar librerias pesadas) si Python tiene los modulos instalados
 if not defined PY_CMD (
     set "NEED_PYTHON=1"
 ) else (
-    "%PY_CMD%" -c "import fastapi, uvicorn, yt_dlp, mutagen, PIL, rapidfuzz, ytmusicapi, requests, webview, cryptography, segno" >nul 2>&1
+    "%PY_CMD%" -c "import importlib.util, sys; mods=('fastapi','uvicorn','yt_dlp','mutagen','PIL','rapidfuzz','ytmusicapi','requests','webview','cryptography','segno'); sys.exit(0 if all(importlib.util.find_spec(m) for m in mods) else 1)" >nul 2>&1
     if errorlevel 1 set "NEED_PYTHON=1"
 )
 

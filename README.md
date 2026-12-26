@@ -95,7 +95,7 @@ Todas las dependencias siguientes se instalan **automáticamente** en la Opción
   - **Modo Discografía oficial** opcional por Artista / OST (con tolerancia a errores tipográficos).
 - **Revisión visual previa (*Dry-Run*) con tema oscuro y claro:**
   - Interfaz 100% offline (fuentes `IBM Plex Sans` y `IBM Plex Mono` incluidas) con modo oscuro (*Consola Analógica*) y modo claro (*Catálogo Discográfico*).
-  - Vista previa de portadas, edición en línea y alertas (`Recopilatorio`, `Álbum YouTube`, `Colisión`, `Duración`).
+  - Vista previa de portadas, edición en línea, **edición global en lote** (Artista, Artista del álbum `TPE2`, Álbum y Género sobre las pistas visibles) y alertas (`Recopilatorio`, `Álbum YouTube`, `Colisión`, `Duración`).
   - Modal **Ver alternativas** con búsqueda manual en vivo en iTunes y Deezer.
   - Botón **Enviar a YouTube** (`Álbum: YouTube` + `Artista del álbum: Various Artists` + miniatura recortada).
   - Botón **Eliminar** por canción y **Eliminar duplicados** en un clic (envía los archivos a la Papelera de Reciclaje).

@@ -388,6 +388,9 @@
               <button class="btn btn-danger hidden" id="btn-delete-duplicates" type="button" title="Mantiene la mejor copia de cada canción repetida y envía las copias extra a la Papelera">
                 Eliminar duplicados <span class="btn-count">(<span id="dup-extra-count">0</span>)</span>
               </button>
+              <button class="btn btn-secondary" id="btn-toggle-bulk-edit" type="button" aria-expanded="false" aria-controls="bulk-edit-bar" title="Editar álbum, género o artista de forma global en todas las pistas visibles">
+                Edición global
+              </button>
               <button class="btn btn-secondary" id="btn-bulk-youtube" type="button" title="Enviar todas las pistas actualmente visibles en el filtro al álbum YouTube">
                 Enviar visibles a álbum YouTube
               </button>
@@ -403,6 +406,46 @@
               <button class="pill pill-danger" data-filter="collision">Colisiones <span id="cnt-collision">0</span></button>
             </div>
             <input type="search" id="table-search" class="search-input" placeholder="Filtrar título, artista o álbum... (/)" />
+          </div>
+
+          <div id="bulk-edit-bar" class="bulk-edit-bar hidden">
+            <div class="bulk-edit-head">
+              <div class="bulk-edit-title">
+                <strong>Edición global</strong>
+                <span class="muted">· Aplica a las <strong id="bulk-edit-count">0</strong> pista(s) visibles (deja vacío lo que no quieras cambiar)</span>
+              </div>
+              <button class="btn-icon" id="btn-close-bulk-edit" type="button" aria-label="Cerrar edición global">✕</button>
+            </div>
+            <div class="bulk-edit-grid">
+              <div class="bulk-field">
+                <label for="bulk-artist">Artista</label>
+                <input type="text" id="bulk-artist" placeholder="Sin cambiar" autocomplete="off" />
+              </div>
+              <div class="bulk-field">
+                <label for="bulk-album-artist">Artista del álbum (TPE2)</label>
+                <input type="text" id="bulk-album-artist" placeholder="Sin cambiar" autocomplete="off" />
+              </div>
+              <div class="bulk-field">
+                <label for="bulk-album">Álbum</label>
+                <input type="text" id="bulk-album" placeholder="Sin cambiar" autocomplete="off" />
+              </div>
+              <div class="bulk-field">
+                <label for="bulk-genre">Género</label>
+                <input type="text" id="bulk-genre" placeholder="Sin cambiar" autocomplete="off" />
+              </div>
+            </div>
+            <div class="bulk-edit-footer">
+              <label class="checkbox-row checkbox-sm">
+                <input type="checkbox" id="bulk-sync-album-artist" checked />
+                <span>Si cambio <strong>Artista</strong> y dejo <strong>TPE2</strong> vacío, copiarlo a Artista del álbum</span>
+              </label>
+              <div class="bulk-edit-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-clear-bulk-edit" type="button">Limpiar</button>
+                <button class="btn btn-primary btn-sm" id="btn-apply-bulk-edit" type="button">
+                  Aplicar a visibles <span class="btn-count">(<span id="bulk-apply-count">0</span>)</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="m3u8-review-bar">

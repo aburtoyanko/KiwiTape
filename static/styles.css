@@ -695,12 +695,6 @@ code {
   margin: 0;
 }
 
-.info-popover.align-right {
-  left: auto;
-  right: 0;
-  transform: translateY(-4px);
-}
-
 .info-popover.align-left {
   left: 0;
   transform: translateY(-4px);
@@ -723,7 +717,6 @@ code {
   transform: translateX(-50%) translateY(0);
 }
 
-.info-tip.open .info-popover.align-right,
 .info-tip.open .info-popover.align-left {
   transform: translateY(0);
 }
@@ -736,8 +729,6 @@ code {
     pointer-events: auto;
     transform: translateX(-50%) translateY(0);
   }
-  .info-tip:hover .info-popover.align-right,
-  .info-tip:has(.info-tip-btn:focus-visible) .info-popover.align-right,
   .info-tip:hover .info-popover.align-left,
   .info-tip:has(.info-tip-btn:focus-visible) .info-popover.align-left {
     transform: translateY(0);
@@ -1093,6 +1084,93 @@ select option {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* Panel de edición global en Paso 2 (Revisión) */
+.bulk-edit-bar {
+  margin-top: 12px;
+  padding: 13px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.bulk-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bulk-edit-title {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bulk-edit-title strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+#bulk-edit-count,
+#bulk-apply-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .bulk-edit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bulk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bulk-field label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.bulk-field input {
+  padding: 6.5px 9px !important;
+  font-size: 12.5px !important;
+  background: var(--bg);
+}
+
+.bulk-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.bulk-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#btn-toggle-bulk-edit.active {
+  border-color: var(--signal-border);
+  background: var(--signal-soft);
+  color: var(--text);
 }
 
 .m3u8-name-wrap {

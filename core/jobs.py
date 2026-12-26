@@ -84,7 +84,7 @@ class JobState:
 
 class JobManager:
     def __init__(self, max_workers: int = 3) -> None:
-        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="dp3-job")
+        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="kiwitape-job")
         self._jobs: Dict[str, JobState] = {}
         self._lock = threading.Lock()
 
@@ -97,7 +97,7 @@ class JobManager:
             if len(self._jobs) > 40:
                 oldest = sorted(self._jobs.values(), key=lambda j: j.created_at)[:-25]
                 for old in oldest:
-                    if old.status in ("done", "error"):
+                    if old.status in ("done", "error", "cancelled"):
                         self._jobs.pop(old.job_id, None)
 
         def runner() -> None:

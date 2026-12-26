@@ -13,30 +13,31 @@ import sys
 import threading
 import time
 import traceback
-import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-import uvicorn
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-
-from core.downloader import (
-    download_youtube_batch,
-    download_youtube_to_mp3,
-    find_ffmpeg_dir,
-    validate_youtube_url,
-)
 from core.jobs import JobManager
-from core.lan_sync import LanSyncManager
-from core.metadata import manual_search, resolve_folder
-from core.paths import APP_DIR, RESOURCE_DIR, is_frozen
-from core.spotify import match_spotify_to_youtube, parse_spotify_url
-from core.tagger import apply_and_verify, delete_tracks_files, get_cover_bytes, is_safe_public_url
+from core.paths import APP_DIR, RESOURCE_DIR, find_ffmpeg_dir, is_frozen
+
+try:
+    import uvicorn
+    from fastapi import FastAPI, HTTPException, Query, Request
+    from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+    from fastapi.staticfiles import StaticFiles
+    from pydantic import BaseModel, Field
+except ImportError:
+    if not is_frozen() and os.name == "nt":
+        _bat = APP_DIR / "Iniciar_KiwiTape.bat"
+        if _bat.exists():
+            subprocess.Popen(
+                ["cmd.exe", "/c", str(_bat)],
+                cwd=str(APP_DIR),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010),
+            )
+            sys.exit(0)
+    raise
 
 BASE_DIR = APP_DIR
 STATIC_DIR = RESOURCE_DIR / "static"
@@ -48,15 +49,36 @@ ALLOWED_EXTERNAL_URLS = {
     "https://github.com/aburtoyanko/KiwiTape",
 }
 
-app = FastAPI(title="KiwiTape", version="1.3.0")
+app = FastAPI(title="KiwiTape", version="1.3.1")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager(max_workers=3)
-lan_sync = LanSyncManager()
+_lan_sync: Any = None
+_lan_sync_lock = threading.Lock()
 _uvicorn_server: Optional[uvicorn.Server] = None
 _desktop_window: Any = None
 _shutdown_requested = False
 _subprocess_patched = False
+_single_instance_mutex: Any = None
+
+
+def _get_lan_sync() -> Any:
+    global _lan_sync
+    if _lan_sync is None:
+        with _lan_sync_lock:
+            if _lan_sync is None:
+                from core.lan_sync import LanSyncManager
+
+                _lan_sync = LanSyncManager()
+    return _lan_sync
+
+
+def _stop_lan_sync_if_running() -> None:
+    if _lan_sync is not None:
+        try:
+            _lan_sync.stop()
+        except Exception:
+            pass
 
 
 def _extract_hostname(host_header: str) -> str:
@@ -85,7 +107,6 @@ async def local_security_middleware(request: Request, call_next):
     if path.startswith("/api/") and path != "/api/health":
         provided = (
             request.headers.get("x-kiwitape-token")
-            or request.headers.get("x-dp3-token")
             or request.query_params.get("token")
             or ""
         )
@@ -96,6 +117,8 @@ async def local_security_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if path in ("/static/app.js", "/static/styles.css"):
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -179,11 +202,20 @@ def _default_music_dir() -> str:
     return str(home)
 
 
+def _static_asset_ver(filename: str) -> str:
+    try:
+        return str((STATIC_DIR / filename).stat().st_mtime_ns)
+    except OSError:
+        return SESSION_TOKEN[:8]
+
+
 @app.get("/")
 def index() -> HTMLResponse:
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     meta_tag = f'<meta name="kiwitape-token" content="{SESSION_TOKEN}" />'
     html = html.replace("</head>", f"  {meta_tag}\n</head>", 1)
+    html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={_static_asset_ver("styles.css")}"', 1)
+    html = html.replace('src="/static/app.js"', f'src="/static/app.js?v={_static_asset_ver("app.js")}"', 1)
     return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
 
@@ -206,7 +238,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app": "KiwiTape",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "ffmpeg_ready": bool(ff),
     }
 
@@ -337,6 +369,8 @@ def open_folder(req: FolderRequest) -> Dict[str, Any]:
 
 @app.post("/api/download")
 def start_download(req: DownloadRequest) -> Dict[str, Any]:
+    from core.downloader import download_youtube_to_mp3, validate_youtube_url
+
     try:
         safe_url = validate_youtube_url(req.url)
     except ValueError as exc:
@@ -359,6 +393,8 @@ def start_download(req: DownloadRequest) -> Dict[str, Any]:
 
 @app.post("/api/spotify/match")
 def start_spotify_match(req: SpotifyMatchRequest) -> Dict[str, Any]:
+    from core.spotify import match_spotify_to_youtube, parse_spotify_url
+
     try:
         parse_spotify_url(req.url)
     except ValueError as exc:
@@ -369,6 +405,8 @@ def start_spotify_match(req: SpotifyMatchRequest) -> Dict[str, Any]:
 
 @app.post("/api/download-batch")
 def start_download_batch(req: BatchDownloadRequest) -> Dict[str, Any]:
+    from core.downloader import download_youtube_batch
+
     raw_items = [item.model_dump() for item in req.items]
     job = jobs.create_and_run(
         "download_batch",
@@ -388,6 +426,8 @@ def start_download_batch(req: BatchDownloadRequest) -> Dict[str, Any]:
 
 @app.post("/api/delete-tracks")
 def delete_tracks(req: DeleteTracksRequest) -> Dict[str, Any]:
+    from core.tagger import delete_tracks_files
+
     try:
         return delete_tracks_files(req.folder, req.filenames)
     except ValueError as exc:
@@ -396,6 +436,8 @@ def delete_tracks(req: DeleteTracksRequest) -> Dict[str, Any]:
 
 @app.post("/api/resolve")
 def start_resolve(req: ResolveRequest) -> Dict[str, Any]:
+    from core.metadata import resolve_folder
+
     p = Path(req.folder).expanduser()
     if not p.exists() or not p.is_dir():
         raise HTTPException(status_code=400, detail=f"La carpeta no existe: {req.folder}")
@@ -415,6 +457,8 @@ def start_resolve(req: ResolveRequest) -> Dict[str, Any]:
 
 @app.post("/api/apply")
 def start_apply(req: ApplyRequest) -> Dict[str, Any]:
+    from core.tagger import apply_and_verify
+
     if not req.tracks:
         raise HTTPException(status_code=400, detail="No se recibieron canciones para aplicar.")
     job = jobs.create_and_run(
@@ -473,6 +517,8 @@ async def job_events(job_id: str) -> StreamingResponse:
 
 @app.get("/api/search")
 def search_alternatives(q: str = Query(..., min_length=1), artist: str = Query(default="")) -> Dict[str, Any]:
+    from core.metadata import manual_search
+
     results = manual_search(q, artist_hint=artist)
     return {"query": q, "results": results}
 
@@ -484,6 +530,8 @@ def cover_preview(
     vid: str = Query(default=""),
     size: int = Query(default=240, ge=64, le=600),
 ) -> Response:
+    from core.tagger import get_cover_bytes, is_safe_public_url
+
     if url and not is_safe_public_url(url):
         raise HTTPException(status_code=400, detail="URL de portada no permitida.")
     data = get_cover_bytes(url=url, is_yt=is_yt, vid=vid, size=size)
@@ -500,7 +548,7 @@ def cover_preview(
 def start_lan_sync(req: LanSyncStartRequest) -> Dict[str, Any]:
     """Inicia un micro-servidor HTTPS temporal de solo lectura para envío local por Wi-Fi."""
     try:
-        return lan_sync.start(req.folder, preferred_ip=req.preferred_ip)
+        return _get_lan_sync().start(req.folder, preferred_ip=req.preferred_ip)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -510,26 +558,30 @@ def start_lan_sync(req: LanSyncStartRequest) -> Dict[str, Any]:
 @app.post("/api/lan-sync/select-ip")
 def select_lan_sync_ip(req: LanSyncSelectIpRequest) -> Dict[str, Any]:
     try:
-        return lan_sync.select_ip(req.ip)
+        return _get_lan_sync().select_ip(req.ip)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/lan-sync/status")
 def get_lan_sync_status() -> Dict[str, Any]:
-    return lan_sync.status()
+    if _lan_sync is None:
+        return {"active": False, "state": "stopped"}
+    return _lan_sync.status()
 
 
 @app.post("/api/lan-sync/stop")
 def stop_lan_sync() -> Dict[str, Any]:
-    return lan_sync.stop()
+    if _lan_sync is None:
+        return {"ok": True, "active": False, "state": "stopped"}
+    return _lan_sync.stop()
 
 
 @app.post("/api/shutdown")
 def shutdown_server() -> Dict[str, Any]:
     global _shutdown_requested
     _shutdown_requested = True
-    lan_sync.stop()
+    _stop_lan_sync_if_running()
 
     def _stop() -> None:
         time.sleep(0.35)
@@ -542,9 +594,24 @@ def shutdown_server() -> Dict[str, Any]:
     return {"ok": True, "message": "Servidor detenido."}
 
 
+def _is_port_free(host: str, port: int) -> bool:
+    """Comprueba en ~0.2 ms si un puerto local está libre usando bind() (evita el retardo de 1s de connect() en Windows)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
 def _is_kiwitape_running(host: str, port: int) -> bool:
+    if _is_port_free(host, port):
+        return False
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=1.0) as r:
+        import urllib.request
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://{host}:{port}/api/health", timeout=0.6) as r:
             data = json.loads(r.read().decode("utf-8"))
             return data.get("app") == "KiwiTape"
     except Exception:
@@ -553,11 +620,39 @@ def _is_kiwitape_running(host: str, port: int) -> bool:
 
 def _pick_free_port(host: str, preferred: int) -> int:
     for port in range(preferred, preferred + 20):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            if s.connect_ex((host, port)) != 0:
-                return port
+        if _is_port_free(host, port):
+            return port
     return preferred
+
+
+def _acquire_single_instance_mutex(name: str = "Local\\KiwiTapeDesktopAppMutex") -> bool:
+    """Adquiere un mutex de instancia única en Windows. Devuelve False si otra instancia ya está activa o arrancando."""
+    global _single_instance_mutex
+    if os.name != "nt":
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        handle = kernel32.CreateMutexW(None, False, name)
+        last_err = ctypes.get_last_error()
+        if handle:
+            _single_instance_mutex = handle
+            if last_err == 183:  # ERROR_ALREADY_EXISTS
+                return False
+    except Exception:
+        pass
+    return True
+
+
+def _warmup_heavy_modules() -> None:
+    """Precarga módulos pesados en segundo plano una vez mostrada la ventana para que el primer clic responda al instante."""
+    try:
+        import core.downloader  # noqa: F401
+        import core.metadata  # noqa: F401
+        import core.tagger  # noqa: F401
+    except Exception:
+        pass
 
 
 def _is_windowless() -> bool:
@@ -649,20 +744,53 @@ def _apply_window_icon_win(icon_path: Path, title: str = "KiwiTape") -> None:
         pass
 
 
-def _focus_existing_window_win(title: str = "KiwiTape") -> bool:
-    """Trae al frente una ventana de KiwiTape ya abierta en Windows."""
+def _find_window_win(title: str = "KiwiTape") -> Optional[int]:
+    """Busca el HWND (64-bit safe) de una ventana por título exacto en Windows."""
+    if os.name != "nt":
+        return None
+    try:
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user32.FindWindowW.restype = ctypes.c_void_p
+        hwnd = user32.FindWindowW(None, title)
+        return int(hwnd) if hwnd else None
+    except Exception:
+        return None
+
+
+def _bring_window_to_front_win(title: str = "KiwiTape", wait_attempts: int = 1) -> bool:
+    """Asegura que la ventana de KiwiTape quede visible y en primer plano en Windows (64-bit safe)."""
     if os.name != "nt":
         return False
     try:
         user32 = ctypes.windll.user32
-        hwnd = user32.FindWindowW(None, title)
-        if hwnd:
-            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            user32.SetForegroundWindow(hwnd)
-            return True
+        user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        user32.ShowWindow.restype = ctypes.c_bool
+        user32.IsIconic.argtypes = [ctypes.c_void_p]
+        user32.IsIconic.restype = ctypes.c_bool
+        user32.BringWindowToTop.argtypes = [ctypes.c_void_p]
+        user32.BringWindowToTop.restype = ctypes.c_bool
+        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        user32.SetForegroundWindow.restype = ctypes.c_bool
+
+        for _ in range(max(1, wait_attempts)):
+            hwnd = _find_window_win(title)
+            if hwnd:
+                # SW_RESTORE (9) si está minimizada; SW_SHOWNORMAL (1) si nació oculta o detrás
+                user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 1)
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+                return True
+            if wait_attempts > 1:
+                time.sleep(0.08)
     except Exception:
         pass
     return False
+
+
+def _focus_existing_window_win(title: str = "KiwiTape") -> bool:
+    """Trae al frente una ventana de KiwiTape ya abierta en Windows."""
+    return _bring_window_to_front_win(title, wait_attempts=1)
 
 
 def _show_fatal_error_dialog(message: str, log_path: Optional[Path] = None) -> None:
@@ -677,13 +805,23 @@ def _show_fatal_error_dialog(message: str, log_path: Optional[Path] = None) -> N
             pass
 
 
-def _wait_until_server_ready(host: str, port: int, timeout_sec: float = 8.0) -> bool:
+def _wait_until_server_ready(
+    host: str,
+    port: int,
+    timeout_sec: float = 8.0,
+    server: Optional[uvicorn.Server] = None,
+    server_thread: Optional[threading.Thread] = None,
+) -> bool:
     deadline = time.time() + timeout_sec
     while time.time() < deadline:
-        if _is_kiwitape_running(host, port):
+        if server is not None and getattr(server, "started", False):
             return True
-        time.sleep(0.12)
-    return False
+        if server_thread is not None and not server_thread.is_alive():
+            return False
+        if server is None and _is_kiwitape_running(host, port):
+            return True
+        time.sleep(0.025)
+    return _is_kiwitape_running(host, port)
 
 
 def main() -> None:
@@ -711,6 +849,17 @@ def main() -> None:
 
     if desktop_mode or _is_windowless() or is_frozen():
         _patch_windows_subprocesses()
+
+    # En modo escritorio, garantizar instancia única para evitar colisiones de arranque ([WinError 10048])
+    if desktop_mode and not _acquire_single_instance_mutex():
+        # Otra instancia ya está abierta o terminando de abrirse: esperar brevemente y traerla al frente
+        for _ in range(35):
+            if _focus_existing_window_win("KiwiTape"):
+                return
+            time.sleep(0.15)
+        if _is_kiwitape_running(args.host, args.port):
+            webbrowser.open(f"http://{args.host}:{args.port}")
+            return
 
     # Si KiwiTape ya está ejecutándose en el puerto preferido, enfocar ventana o abrir pestaña
     if _is_kiwitape_running(args.host, args.port):
@@ -748,7 +897,13 @@ def main() -> None:
         server_thread = threading.Thread(target=_uvicorn_server.run, daemon=True, name="kiwitape-uvicorn")
         server_thread.start()
 
-        if not _wait_until_server_ready(args.host, port, timeout_sec=8.0):
+        if not _wait_until_server_ready(
+            args.host,
+            port,
+            timeout_sec=8.0,
+            server=_uvicorn_server,
+            server_thread=server_thread,
+        ):
             _show_fatal_error_dialog("El servidor local de KiwiTape tardó demasiado en responder.", log_path)
             _uvicorn_server.should_exit = True
             return
@@ -770,13 +925,20 @@ def main() -> None:
                 background_color="#11100f",
                 text_select=True,
             )
-            if icon_path.exists() and _desktop_window is not None:
+            if _desktop_window is not None:
                 def _on_shown() -> None:
                     threading.Thread(
-                        target=_apply_window_icon_win,
-                        args=(icon_path, "KiwiTape"),
+                        target=_bring_window_to_front_win,
+                        args=("KiwiTape", 15),
                         daemon=True,
                     ).start()
+                    if icon_path.exists():
+                        threading.Thread(
+                            target=_apply_window_icon_win,
+                            args=(icon_path, "KiwiTape"),
+                            daemon=True,
+                        ).start()
+                    threading.Thread(target=_warmup_heavy_modules, daemon=True).start()
 
                 try:
                     _desktop_window.events.shown += _on_shown
@@ -794,10 +956,16 @@ def main() -> None:
 
             webview.start(**start_kwargs)
             _desktop_window = None
-            lan_sync.stop()
+            _stop_lan_sync_if_running()
+            jobs.reset_all()
             _uvicorn_server.should_exit = True
-            server_thread.join(timeout=2.5)
-            return
+            if _single_instance_mutex and os.name == "nt":
+                try:
+                    ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(_single_instance_mutex))
+                except Exception:
+                    pass
+            server_thread.join(timeout=0.4)
+            os._exit(0)
         except Exception as exc:
             _desktop_window = None
             print(f"[KiwiTape] No se pudo abrir ventana WebView2 ({exc}). Usando navegador como respaldo.", flush=True)
